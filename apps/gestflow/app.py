@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-11-26 05:22:02 (America/Bahia)
-# Motivo: Integrar cálculo RTC, validação de XML e DANFSe ao laboratório fiscal.
+# Último recode: 2026-12-07 14:18:17 (America/Bahia)
+# Motivo: Responder ao teste autorizado do WhatsApp no ambiente dev.
 
 from __future__ import annotations
 
@@ -2645,6 +2645,11 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
     inseridos = 0
     duplicados = 0
     recebido_em = datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds")
+    teste_remetentes = set(_variavel_ambiente_whatsapp("WHATSAPP_PILOTO_REMETENTES").split(","))
+    teste_ativo = _variavel_ambiente_whatsapp("RAILWAY_ENVIRONMENT_NAME") == "dev"
+    teste_waba_id = _variavel_ambiente_whatsapp("WHATSAPP_WABA_ID")
+    teste_phone_id = _variavel_ambiente_whatsapp("WHATSAPP_PHONE_NUMBER_ID")
+    respostas_teste: list[str] = []
 
     with conectar_db() as conn:
         for evento in eventos:
@@ -2711,6 +2716,19 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             )
             if cursor.rowcount == 1:
                 inseridos += 1
+                remetente = str(evento.get("sender_phone") or "")
+                if (
+                    teste_ativo
+                    and teste_waba_id and evento.get("waba_id") == teste_waba_id
+                    and teste_phone_id and evento.get("phone_number_id") == teste_phone_id
+                    and evento.get("event_type") == "message_received"
+                    and evento.get("field_name") == "messages"
+                    and evento.get("message_type") == "text"
+                    and evento.get("message_id")
+                    and remetente and remetente in teste_remetentes
+                    and str(evento.get("message_text") or "").strip().upper() == "TESTE GESTFLOW 9942"
+                ):
+                    respostas_teste.append(remetente)
                 if str(evento.get("event_type") or "") == "message_status":
                     status_whatsapp = str(evento.get("message_status") or "").strip() or "desconhecido"
                     message_id_whatsapp = str(evento.get("message_id") or "").strip() or "-"
@@ -2734,6 +2752,11 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
                 duplicados += 1
 
         conn.commit()
+
+    for remetente in respostas_teste:
+        sucesso, _, _ = enviar_whatsapp(remetente, "GestFlow recebeu seu teste. A conexão do WhatsApp está funcionando.")
+        if not sucesso:
+            app.logger.warning("GestFlow piloto: a API não aceitou a resposta automática.")
 
     return inseridos, duplicados
 
