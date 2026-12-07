@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 14:18:17 (America/Bahia)
-# Motivo: Responder ao teste autorizado do WhatsApp no ambiente dev.
+# Último recode: 2026-12-07 14:56:00 (America/Bahia)
+# Motivo: Utilizar chave de sessão de ambiente e validar comprimento mínimo.
 
 from __future__ import annotations
 
@@ -44,7 +44,11 @@ from werkzeug.utils import secure_filename
 import config
 
 app = Flask(__name__)
-app.secret_key = getattr(config, "SECRET_KEY", "gestflow-dev-secret-key-trocar-em-producao")
+_session_secret = os.environ.get("GESTFLOW_SESSION_SECRET", "").strip()
+if _session_secret and len(_session_secret) < 32:
+    raise RuntimeError("GESTFLOW_SESSION_SECRET deve ter pelo menos 32 caracteres")
+app.secret_key = _session_secret or (getattr(config, "SECRET_KEY", "gestflow-dev-secret-key-trocar-em-producao"))
+GESTFLOW_SESSION_SECRET_CONFIGURADA = bool(_session_secret)
 app.permanent_session_lifetime = timedelta(days=30)
 GESTFLOW_VERSAO = "1.0.0"
 GESTFLOW_LIMITE_USUARIOS_ATIVOS = 3
