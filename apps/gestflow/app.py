@@ -3154,7 +3154,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         if not valor.is_finite() or valor <= 0 or valor > Decimal("999999999.99"):
             return "Valor global inválido. Revise o rascunho antes de aprovar."
         validade_texto = str(dados["validade"]).strip()
-        dias = re.fullmatch(r"(\\d{1,4})\\s+dias?(?:\\s+corridos)?", validade_texto, flags=re.IGNORECASE)
+        dias = re.fullmatch(r"(\d{1,4})\s+dias?(?:\s+corridos)?", validade_texto, flags=re.IGNORECASE)
         if dias:
             validade_data = hoje_empresa() + timedelta(days=int(dias.group(1)))
         else:
