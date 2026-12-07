@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 (America/Bahia; horário exato não disponível)
-# Motivo: Vinculação segura do WhatsApp no piloto DEV, código de uso único, revogação e proteção de logs.
+# Último recode: 2026-12-07 15:07:29 (America/Bahia)
+# Motivo: Habilitar o piloto WhatsApp em produção com autorização explícita de e-mail, telefone e ambiente.
 
 from __future__ import annotations
 
@@ -2646,8 +2646,12 @@ def _extrair_eventos_whatsapp(payload: dict[str, Any], hash_requisicao: str) -> 
 
 
 def _wa_vinculo_habilitado() -> bool:
+    ambiente = _variavel_ambiente_whatsapp("RAILWAY_ENVIRONMENT_NAME")
+    piloto_producao = (ambiente == "production"
+        and _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_HABILITADO") == "1"
+        and bool(_variavel_ambiente_whatsapp("WHATSAPP_PILOTO_EMAIL")))
     return bool(GESTFLOW_SESSION_SECRET_CONFIGURADA and
-                _variavel_ambiente_whatsapp("RAILWAY_ENVIRONMENT_NAME") == "dev" and
+                (ambiente == "dev" or piloto_producao) and
                 _variavel_ambiente_whatsapp("WHATSAPP_WABA_ID") and
                 _variavel_ambiente_whatsapp("WHATSAPP_PHONE_NUMBER_ID"))
 
@@ -2681,10 +2685,12 @@ def _wa_vinculo_hash(codigo: str) -> str:
 def _wa_vinculo_identidade(conn: sqlite3.Connection, usuario: int, empresa: int, versao: int) -> bool:
     if min(usuario, empresa, versao) <= 0:
         return False
-    return conn.execute("""SELECT 1 FROM usuarios u JOIN empresas e ON e.id = u.empresa_id
+    row = conn.execute("""SELECT u.email FROM usuarios u JOIN empresas e ON e.id = u.empresa_id
         WHERE u.id = ? AND u.empresa_id = ? AND u.sessao_versao = ?
         AND lower(trim(u.status)) = 'ativo' AND lower(trim(e.status)) IN ('ativo','trial')""",
-        (usuario, empresa, versao)).fetchone() is not None
+        (usuario, empresa, versao)).fetchone()
+    email_piloto = _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_EMAIL").lower()
+    return bool(row and (not email_piloto or str(row["email"]).strip().lower() == email_piloto))
 
 
 def _wa_vinculo_receber(conn: sqlite3.Connection, numero: str, texto: str) -> str:
@@ -2732,7 +2738,7 @@ def assistente_whatsapp_vinculo() -> Response:
         resposta = Response('<!doctype html><html lang="pt-BR"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>GestFlow | WhatsApp</title><main style="max-width:640px;margin:32px auto;padding:20px;font:16px system-ui">'
-            '<a href="/">Voltar ao GestFlow</a><h1>Assistente WhatsApp — piloto DEV</h1>'
+            '<a href="/">Voltar ao GestFlow</a><h1>Assistente WhatsApp — piloto autorizado</h1>'
             + conteudo + '</main></html>', status=status, mimetype="text/html")
         resposta.headers["Cache-Control"] = "no-store"
         resposta.headers["Referrer-Policy"] = "no-referrer"
@@ -2882,7 +2888,7 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             if cursor.rowcount == 1:
                 inseridos += 1
                 remetente = str(evento.get("sender_phone") or "")
-                if (eh_vinculo and teste_ativo and teste_waba_id and teste_phone_id
+                if (eh_vinculo and _wa_vinculo_habilitado() and teste_waba_id and teste_phone_id
                     and evento.get("waba_id") == teste_waba_id
                     and evento.get("phone_number_id") == teste_phone_id
                     and evento.get("field_name") == "messages" and evento.get("message_id")):
