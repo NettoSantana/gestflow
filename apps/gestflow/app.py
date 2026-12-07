@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 15:17:49 (America/Bahia)
-# Motivo: Padronizar a tela de vinculação WhatsApp e gerar códigos curtos com cópia segura.
+# Último recode: 2026-12-07 15:30:01 (America/Bahia)
+# Motivo: Diagnosticar a vinculação WhatsApp sem registrar códigos, tokens ou números.
 
 from __future__ import annotations
 
@@ -2695,6 +2695,7 @@ def _wa_vinculo_identidade(conn: sqlite3.Connection, usuario: int, empresa: int,
 
 def _wa_vinculo_receber(conn: sqlite3.Connection, numero: str, texto: str) -> str:
     if not _wa_vinculo_habilitado() or not _wa_vinculo_piloto(numero):
+        app.logger.warning("[WA_VINCULO] bloqueado: habilitado=%s remetente_autorizado=%s", _wa_vinculo_habilitado(), _wa_vinculo_piloto(numero))
         return ""
     _wa_vinculo_tabelas(conn)
     agora = _wa_vinculo_agora()
@@ -2705,30 +2706,37 @@ def _wa_vinculo_receber(conn: sqlite3.Connection, numero: str, texto: str) -> st
     quantidade = conn.execute("SELECT quantidade FROM whatsapp_vinculo_tentativas WHERE telefone=?", (numero,)).fetchone()[0]
     recusado = "Código inválido, expirado ou indisponível. Consulte o GestFlow."
     if quantidade > 5:
+        app.logger.warning("[WA_VINCULO] bloqueado: limite_tentativas")
         return ""
     partes = texto.strip().split()
     if len(partes) != 2 or partes[0].upper() != "VINCULAR" or not re.fullmatch(r"(?:[0-9a-fA-F]{12}|[0-9a-fA-F]{32})", partes[1]):
+        app.logger.warning("[WA_VINCULO] recusado: formato_codigo")
         return recusado
     codigo = conn.execute("""SELECT * FROM whatsapp_vinculo_codigos
         WHERE codigo_hash=? AND telefone=? AND usado_em IS NULL AND expira_em>?""",
         (_wa_vinculo_hash(partes[1].lower()), numero, agora)).fetchone()
     if not codigo:
+        app.logger.warning("[WA_VINCULO] recusado: codigo_inexistente_expirado_usado_ou_numero_divergente")
         return recusado
     usuario, empresa, versao = codigo["usuario_id"], codigo["empresa_id"], codigo["sessao_versao"]
     if not _wa_vinculo_identidade(conn, usuario, empresa, versao):
+        app.logger.warning("[WA_VINCULO] recusado: identidade")
         return recusado
     existente = conn.execute("SELECT * FROM whatsapp_vinculos WHERE telefone=?", (numero,)).fetchone()
     if existente and (existente["usuario_id"] != usuario or existente["empresa_id"] != empresa):
+        app.logger.warning("[WA_VINCULO] recusado: vinculo_de_outra_conta")
         return recusado
     outro = conn.execute("""SELECT 1 FROM whatsapp_vinculos
         WHERE usuario_id=? AND telefone<>? AND revogado_em IS NULL""", (usuario, numero)).fetchone()
     if outro:
+        app.logger.warning("[WA_VINCULO] recusado: usuario_com_outro_vinculo")
         return recusado
     conn.execute("""INSERT INTO whatsapp_vinculos
         (telefone,usuario_id,empresa_id,sessao_versao,vinculado_em,revogado_em) VALUES (?,?,?,?,?,NULL)
         ON CONFLICT(telefone) DO UPDATE SET sessao_versao=excluded.sessao_versao,
         vinculado_em=excluded.vinculado_em,revogado_em=NULL""", (numero, usuario, empresa, versao, agora))
     conn.execute("UPDATE whatsapp_vinculo_codigos SET usado_em=? WHERE usuario_id=?", (agora, usuario))
+    app.logger.warning("[WA_VINCULO] vinculo_registrado_na_transacao")
     return "GestFlow: WhatsApp vinculado com sucesso. Os módulos comerciais ainda estão em homologação."
 
 
@@ -2820,6 +2828,7 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
     respostas_teste: list[str] = []
     respostas_vinculo: list[tuple[str, str]] = []
 
+    app.logger.warning("[WA_WEBHOOK] eventos_extraidos=%s mensagens_recebidas=%s", len(eventos), sum(e.get("event_type") == "message_received" for e in eventos))
     with conectar_db() as conn:
         for evento in eventos:
             texto_vinculo = str(evento.get("message_text") or "").strip()
@@ -2827,6 +2836,11 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
                 and evento.get("message_type") == "text"
                 and bool(re.match(r"^VINCULAR(?:\s|$)", texto_vinculo, re.IGNORECASE)))
             if eh_vinculo:
+                app.logger.warning("[WA_VINCULO] evento: habilitado=%s waba_ok=%s telefone_id_ok=%s campo_ok=%s mensagem_id_presente=%s remetente_autorizado=%s",
+                    _wa_vinculo_habilitado(), bool(teste_waba_id and evento.get("waba_id") == teste_waba_id),
+                    bool(teste_phone_id and evento.get("phone_number_id") == teste_phone_id),
+                    evento.get("field_name") == "messages", bool(evento.get("message_id")),
+                    _wa_vinculo_piloto(str(evento.get("sender_phone") or "")))
                 evento["message_text"] = "[vinculação protegida]"
                 evento["payload_json"] = "{}"
             integracao = None if eh_vinculo else _buscar_integracao_whatsapp(
@@ -2933,11 +2947,15 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
                         app.logger.warning(mensagem_log_status)
             else:
                 duplicados += 1
+                if eh_vinculo:
+                    app.logger.warning("[WA_VINCULO] evento_duplicado")
 
         conn.commit()
 
+    app.logger.warning("[WA_WEBHOOK] inseridos=%s duplicados=%s respostas_vinculo=%s", inseridos, duplicados, len(respostas_vinculo))
     for remetente, mensagem in respostas_vinculo:
         sucesso, _, _ = enviar_payload_whatsapp(remetente, {"body": mensagem}, tipo="text", texto_log=mensagem, vinculo_piloto=True)
+        app.logger.warning("[WA_VINCULO] resposta_aceita_meta=%s", sucesso)
         if not sucesso:
             app.logger.warning("GestFlow piloto: confirmação de vinculação não aceita pela Meta.")
 
