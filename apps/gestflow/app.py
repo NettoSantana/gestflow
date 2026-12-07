@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 (America/Bahia)
-# Motivo: Revisar condições comerciais em conjunto e separar a prévia do orçamento WhatsApp.
+# Último recode: 2026-12-07 17:01:28 (America/Bahia)
+# Motivo: Validar respostas estruturadas da IA, repetir falhas e aprimorar escopos técnicos WhatsApp.
 
 from __future__ import annotations
 
@@ -2872,23 +2872,43 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
     rodada = int(dados.get("escopo_rodada", 0))
     resposta = None
     api_key = str(getattr(config, "OPENAI_API_KEY", "") or os.environ.get("OPENAI_API_KEY", "")).strip()
-    if api_key:
+    for tentativa in range(1, 3) if api_key else ():
+        motivo = "resposta_invalida"
         try:
+            gerar = bool(dados.get("escopo_gerar")) or rodada >= 6 or tentativa == 2
             payload = {"model": str(getattr(config, "OPENAI_MODEL", "") or os.environ.get("OPENAI_MODEL", "") or "gpt-4.1-mini"),
-                "store": False, "max_output_tokens": 650,
-                "input": [{"role":"system","content":"Elabore escopo comercial de manutenção ou projeto em português. Use apenas fatos fornecidos. Não invente medidas, materiais, obrigações, normas, preços ou prazos. Se faltarem detalhes essenciais, faça até três perguntas curtas. Se solicitado gerar com os dados disponíveis, ou na terceira rodada, redija um escopo conservador com lacunas explicitamente a definir. Retorne somente JSON com tipo pergunta ou escopo e texto até 1200 caracteres. Não execute ações."},
-                {"role":"user","content":json.dumps({"descricao":contexto,"ultima_pergunta":dados.get("escopo_pergunta",""),"rodada":rodada,"gerar_agora":dados.get("escopo_gerar",False)},ensure_ascii=False)}]}
+                "store": False, "max_output_tokens": 900,
+                "text":{"format":{"type":"json_schema","name":"escopo_whatsapp","strict":True,
+                    "schema":{"type":"object","properties":{"tipo":{"type":"string","enum":["pergunta","escopo"]},
+                        "texto":{"type":"string"}},"required":["tipo","texto"],"additionalProperties":False}}},
+                "input": [{"role":"system","content":"Você redige escopos técnicos comerciais industriais em português brasileiro. Preserve todos os fatos confirmados e não invente especificações, quantidades, materiais, obrigações, normas ou prazos. Diferencie os materiais de fabricação do equipamento dos materiais processados; se houver dúvida, pergunte sem pressupor. Pergunte somente o que for necessário, sem repetir perguntas respondidas. Se gerar_agora for verdadeiro, produza obrigatoriamente o escopo profissional com os dados disponíveis, indicando lacunas relevantes como a confirmar, sem transformar sugestões em compromissos. Organize em objetivo e atividades de fornecimento explicitamente solicitadas. Texto até 1200 caracteres. Não execute ações."},
+                {"role":"user","content":json.dumps({"descricao":contexto,"ultima_pergunta":dados.get("escopo_pergunta",""),"rodada":rodada,"gerar_agora":gerar},ensure_ascii=False)}]}
             req = urllib.request.Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode("utf-8"),
                 headers={"Authorization":f"Bearer {api_key}","Content-Type":"application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=12) as http:
+            with urllib.request.urlopen(req, timeout=10) as http:
                 resultado = json.loads(http.read().decode("utf-8"))
-            bruto = "".join(str(c.get("text") or "") for i in resultado.get("output",[]) for c in i.get("content",[]) if c.get("type")=="output_text")
-            candidato = json.loads(bruto)
-            if isinstance(candidato, dict) and candidato.get("tipo") in {"pergunta","escopo"} and isinstance(candidato.get("texto"),str) and 0 < len(candidato["texto"].strip()) <= 1200:
-                if candidato["tipo"] == "escopo" or (rodada < 3 and not dados.get("escopo_gerar")):
-                    resposta = candidato
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
-            pass
+            if resultado.get("status") != "completed":
+                motivo = "resposta_incompleta"
+            else:
+                bruto = "".join(str(c.get("text") or "") for i in resultado.get("output",[]) for c in i.get("content",[]) if c.get("type")=="output_text")
+                candidato = json.loads(bruto)
+                if isinstance(candidato, dict) and candidato.get("tipo") in {"pergunta","escopo"} and isinstance(candidato.get("texto"),str) and 0 < len(candidato["texto"].strip()) <= 1200:
+                    if candidato["tipo"] == "escopo" or not gerar:
+                        resposta = candidato
+                        break
+                    motivo = "pergunta_em_vez_de_escopo"
+                else:
+                    motivo = "estrutura_ou_tamanho_invalido"
+        except urllib.error.HTTPError as exc:
+            motivo = "http_" + str(exc.code)
+            if exc.code in (401,403):
+                app.logger.warning("[WA_ORCAMENTO_IA] tentativa=%s motivo=%s", tentativa, motivo)
+                break
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            motivo = type(exc).__name__
+        app.logger.warning("[WA_ORCAMENTO_IA] tentativa=%s motivo=%s", tentativa, motivo)
+    if not api_key:
+        app.logger.warning("[WA_ORCAMENTO_IA] motivo=credencial_ausente")
     conn = conectar_db()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -2905,7 +2925,7 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
             etapa = "escopo_revisao"
             dados["escopo"] = resposta["texto"].strip() if resposta else contexto[:1200]
             dados.pop("escopo_pergunta", None)
-            mensagem = ("" if resposta else "IA indisponível. Revise a descrição original:\n") + "*Escopo para revisão*\n" + dados["escopo"] + "\n\nEnvie APROVAR ESCOPO ou descreva os ajustes."
+            mensagem = ("" if resposta else "Não consegui gerar o escopo após as tentativas. Envie GERAR ESCOPO para tentar novamente ou revise manualmente a descrição abaixo (limitada a 1200 caracteres):\n") + "*Escopo para revisão*\n" + dados["escopo"] + "\n\nEnvie APROVAR ESCOPO ou descreva os ajustes."
         conn.execute("""UPDATE whatsapp_orcamento_rascunhos SET etapa=?,dados_json=?,atualizado_em=?
             WHERE telefone=? AND usuario_id=? AND empresa_id=?""",
             (etapa,json.dumps(dados,ensure_ascii=False),_wa_vinculo_agora(),numero,row["usuario_id"],row["empresa_id"]))
