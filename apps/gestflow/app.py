@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 17:19:21 (America/Bahia)
-# Motivo: Padronizar escopos industriais numerados em caixa alta e preservar textos extensos no WhatsApp.
+# Último recode: 2026-12-07 17:52:00 (America/Bahia)
+# Motivo: Criacao oficial de orcamentos aprovados via WhatsApp, idempotencia e envio do PDF A4 apos commit.
 
 from __future__ import annotations
 
@@ -2937,12 +2937,121 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
         conn.close()
 
 
+def _wa_orcamento_confirmar_pos_commit(remetente: str, orcamento_id: int) -> str:
+    contexto = _wa_orcamento_contexto_oficial(remetente, orcamento_id)
+    if not contexto:
+        return "O orçamento foi gravado, mas a consulta posterior não foi autorizada. Consulte o painel GestFlow."
+    vinculo, dados = contexto
+    with app.test_request_context("/assistente/whatsapp/interno"):
+        session.update({
+            "usuario_id": int(vinculo["usuario_id"]), "empresa_id": int(vinculo["empresa_id"]),
+            "usuario_nome": str(vinculo["usuario_nome"] or ""),
+            "usuario_perfil": str(vinculo["perfil"] or ""),
+            "usuario_permissoes_json": str(vinculo["permissoes_json"] or ""),
+        })
+        orcamento = buscar_orcamento_por_id(orcamento_id)
+        if orcamento is None:
+            return "O orçamento foi registrado, mas não foi possível consultá-lo no painel."
+        try:
+            garantir_atividade_orcamento(orcamento_id)
+        except (sqlite3.Error, ValueError, TypeError) as exc:
+            app.logger.warning("[WA_ORCAMENTO] atividade_financeira_pendente id=%s tipo=%s", orcamento_id, type(exc).__name__)
+        resumo = (
+            "*ORCAMENTO CRIADO COM SUCESSO*\\n"
+            "Número: " + str(orcamento["numero"]) +
+            "\\nCliente: " + str(orcamento["cliente"]) +
+            "\\nValor global: R$ " + str(orcamento["valor_total"]) +
+            "\\nPagamento: " + str(dados["pagamento"]) +
+            "\\nPrazo de entrega: " + str(dados["prazo"]) +
+            "\\nValidade: " + str(dados["validade"]) +
+            "\\n\\nO PDF oficial será enviado ao seu WhatsApp, se autorizado."
+            "\\nPara encaminhar ao cliente, responda ENVIAR CLIENTE."
+        )
+        return resumo
+
+
+def _wa_orcamento_contexto_oficial(remetente: str, orcamento_id: int) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    numero = _wa_vinculo_numero_autorizado(remetente)
+    if not numero or not _wa_vinculo_habilitado() or orcamento_id <= 0:
+        return None
+    with conectar_db() as conn:
+        vinculo = conn.execute("""SELECT v.*, u.nome AS usuario_nome, u.perfil, u.permissoes_json, e.modulos_ativos
+            FROM whatsapp_vinculos v JOIN usuarios u ON u.id=v.usuario_id AND u.empresa_id=v.empresa_id
+            JOIN empresas e ON e.id=v.empresa_id
+            WHERE v.telefone=? AND v.revogado_em IS NULL""", (numero,)).fetchone()
+        if not vinculo or not _wa_vinculo_identidade(
+            conn, int(vinculo["usuario_id"]), int(vinculo["empresa_id"]), int(vinculo["sessao_versao"])
+        ):
+            return None
+        if not normalizar_modulos_empresa(vinculo["modulos_ativos"]).get("orcamentos", False):
+            return None
+        if not all(usuario_tem_permissao("orcamentos", acao, dict(vinculo)) for acao in ("visualizar", "criar")):
+            return None
+        rascunho = conn.execute("""SELECT dados_json,etapa FROM whatsapp_orcamento_rascunhos
+            WHERE telefone=? AND usuario_id=? AND empresa_id=? AND sessao_versao=? AND vinculado_em=?""",
+            (numero, vinculo["usuario_id"], vinculo["empresa_id"], vinculo["sessao_versao"], vinculo["vinculado_em"]),
+        ).fetchone()
+        if not rascunho or rascunho["etapa"] not in {"criado", "cliente_envio"}:
+            return None
+        dados = json.loads(rascunho["dados_json"])
+        if int(dados.get("orcamento_id") or 0) != orcamento_id:
+            return None
+        existente = conn.execute("SELECT id FROM orcamentos WHERE id=? AND empresa_id=?",
+            (orcamento_id, vinculo["empresa_id"])).fetchone()
+        if not existente:
+            return None
+        return dict(vinculo), dados
+
+
+def _wa_orcamento_pdf_pos_commit(remetente: str, orcamento_id: int, *, cliente: bool = False) -> tuple[bool, str]:
+    contexto = _wa_orcamento_contexto_oficial(remetente, orcamento_id)
+    if not contexto:
+        return False, "Vínculo, autorização ou orçamento não disponível."
+    vinculo, dados = contexto
+    if not usuario_tem_permissao("orcamentos", "exportar", vinculo):
+        return False, "Seu usuário não possui permissão para exportar PDF."
+    destino = _wa_vinculo_numero_autorizado(remetente)
+    if cliente:
+        with conectar_db() as conn:
+            cliente_row = conn.execute("""SELECT telefone FROM clientes
+                WHERE id=? AND empresa_id=? AND lower(trim(status))='ativo'""",
+                (dados.get("cliente_id"), vinculo["empresa_id"])).fetchone()
+        destino_atual, _ = _normalizar_destinatario_whatsapp(cliente_row["telefone"] if cliente_row else "")
+        if not destino_atual or destino_atual != dados.get("cliente_envio_telefone"):
+            return False, "Telefone do cliente alterado. Confirme novamente o destinatário."
+        destino = destino_atual
+    try:
+        with app.test_request_context("/assistente/whatsapp/interno"):
+            session.update({
+                "usuario_id": int(vinculo["usuario_id"]), "empresa_id": int(vinculo["empresa_id"]),
+                "usuario_nome": str(vinculo["usuario_nome"] or ""),
+                "usuario_perfil": str(vinculo["perfil"] or ""),
+                "usuario_permissoes_json": str(vinculo["permissoes_json"] or ""),
+            })
+            registro = buscar_orcamento_por_id(orcamento_id)
+            if not registro or int(registro["empresa_id"]) != int(vinculo["empresa_id"]):
+                return False, "Orçamento não encontrado para a empresa vinculada."
+            pdf, nome_arquivo = _gerar_pdf_whatsapp_modulo("orcamento", registro)
+            enviado, detalhe, _ = enviar_whatsapp_documento_bytes(
+                destino, pdf, nome_arquivo=nome_arquivo,
+                legenda="Orçamento " + str(registro["numero"]) + " - " + str(registro["cliente"]),
+            )
+            if not enviado:
+                app.logger.warning("[WA_ORCAMENTO] pdf_falhou id=%s destinatario=%s", orcamento_id, "cliente" if cliente else "usuario")
+                return False, "A Meta não aceitou o envio do PDF. Use REENVIAR PDF para tentar novamente." if not cliente else "A Meta não aceitou o envio ao cliente. Tente ENVIAR CLIENTE novamente."
+            app.logger.warning("[WA_ORCAMENTO] pdf_aceito_meta id=%s destinatario=%s", orcamento_id, "cliente" if cliente else "usuario")
+            return True, "PDF aceito pela Meta para envio ao cliente." if cliente else "PDF aceito pela Meta para envio ao seu WhatsApp."
+    except Exception as exc:
+        app.logger.warning("[WA_ORCAMENTO] pdf_erro id=%s tipo=%s", orcamento_id, type(exc).__name__)
+        return False, "Não foi possível gerar ou enviar o PDF. O orçamento permanece gravado. Envie REENVIAR PDF."
+
+
 def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, tipo: str) -> str:
     numero = _wa_vinculo_numero_autorizado(remetente)
     if not numero or not _wa_vinculo_habilitado():
         return ""
     _wa_vinculo_tabelas(conn)
-    vinculo = conn.execute("""SELECT v.*, u.perfil, u.permissoes_json, e.modulos_ativos
+    vinculo = conn.execute("""SELECT v.*, u.nome AS usuario_nome, u.perfil, u.permissoes_json, e.modulos_ativos
         FROM whatsapp_vinculos v JOIN usuarios u ON u.id=v.usuario_id AND u.empresa_id=v.empresa_id
         JOIN empresas e ON e.id=v.empresa_id
         WHERE v.telefone=? AND v.revogado_em IS NULL""", (numero,)).fetchone()
@@ -2988,7 +3097,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             "\nEscopo: " + dados["escopo"] + "\nValor global: R$ " + dados["valor"] +
             "\nPagamento: " + dados["pagamento"] + "\nPrazo de entrega: " + dados["prazo"] +
             "\nValidade: " + dados["validade"] + "\n\nResponda APROVAR RASCUNHO, EDITAR ESCOPO, EDITAR VALOR, EDITAR PAGAMENTO, EDITAR PRAZO, EDITAR VALIDADE ou CANCELAR. "
-            "A aprovação não grava nem envia um orçamento definitivo nesta versão.")
+            "Após a aprovação, o orçamento será gravado oficialmente e o PDF enviado somente ao usuário vinculado.")
     if comando == "cancelar":
         conn.execute("DELETE FROM whatsapp_orcamento_rascunhos WHERE telefone=? AND usuario_id=? AND empresa_id=?", chave)
         return "Rascunho cancelado. Nenhum orçamento comercial foi criado."
@@ -2996,7 +3105,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         return ("GestFlow — Assistente de Orçamentos\nEnvie NOVO ORÇAMENTO para iniciar, "
             "CONTINUAR para retomar ou CANCELAR para descartar o rascunho.")
     if comando in {"novo orçamento", "novo orcamento", "orçamento", "orcamento"}:
-        if etapa not in {"inicio", "aprovado"}:
+        if etapa not in {"inicio", "aprovado", "criado"}:
             return "Já existe um rascunho em andamento. Envie CONTINUAR ou CANCELAR antes de iniciar outro."
         dados.clear()
         salvar("cliente")
@@ -3018,7 +3127,9 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         if etapa == "confirmacao":
             return previa()
         if etapa == "aprovado":
-            return "Seu rascunho já foi aprovado. Nenhum orçamento definitivo foi criado. Envie NOVO ORÇAMENTO para iniciar outro."
+            return "Rascunho antigo aprovado. Responda CONFIRMAR CRIACAO para gerar o orçamento oficial, ou NOVO ORÇAMENTO."
+        if etapa in {"criado", "cliente_envio"}:
+            return "Orçamento oficial já criado. Envie REENVIAR PDF ou ENVIAR CLIENTE. Uma nova aprovação não cria duplicidade."
         if etapa == "escopo_ia":
             return "__WA_ORCAMENTO_IA__:" + dados["escopo_token"]
         if etapa == "escopo_revisao":
@@ -3026,6 +3137,126 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         if etapa == "escopo" and dados.get("escopo_pergunta"):
             return dados["escopo_pergunta"] + "\nOu envie GERAR ESCOPO."
         return perguntas.get(etapa, "Envie CANCELAR para reiniciar.")
+    def criar_oficial() -> str:
+        if dados.get("orcamento_id"):
+            salvar("criado")
+            return "Este rascunho já gerou um orçamento oficial. Envie REENVIAR PDF para recebê-lo."
+        campos = ("cliente_id", "cliente", "escopo", "valor", "pagamento", "prazo", "validade")
+        if not all(dados.get(campo) for campo in campos):
+            return "Rascunho incompleto. Envie CONTINUAR ou CANCELAR."
+        cliente_atual = conn.execute(
+            "SELECT id,nome FROM clientes WHERE id=? AND empresa_id=? AND lower(trim(status))='ativo'",
+            (dados["cliente_id"], eid),
+        ).fetchone()
+        if not cliente_atual or cliente_atual["nome"] != dados["cliente"]:
+            return "O cadastro do cliente mudou. Cancele e inicie novamente."
+        valor = _decimal_moeda(dados["valor"])
+        if not valor.is_finite() or valor <= 0 or valor > Decimal("999999999.99"):
+            return "Valor global inválido. Revise o rascunho antes de aprovar."
+        validade_texto = str(dados["validade"]).strip()
+        dias = re.fullmatch(r"(\\d{1,4})\\s+dias?(?:\\s+corridos)?", validade_texto, flags=re.IGNORECASE)
+        if dias:
+            validade_data = hoje_empresa() + timedelta(days=int(dias.group(1)))
+        else:
+            try:
+                validade_data = datetime.strptime(validade_texto, "%d/%m/%Y").date()
+            except ValueError:
+                return "Informe a validade em dias corridos (ex.: 10 dias) ou DD/MM/AAAA. Envie EDITAR VALIDADE."
+        escopo = str(dados["escopo"])
+        if not escopo.strip() or len(escopo) > 12000:
+            return "O escopo aprovado está vazio ou ultrapassa 12.000 caracteres."
+        # Contexto Flask interno, sem utilizar ou modificar a sessao HTTP do remetente.
+        with app.test_request_context("/assistente/whatsapp/interno"):
+            session.update({
+                "usuario_id": uid, "empresa_id": eid,
+                "usuario_nome": str(vinculo["usuario_nome"] or ""),
+                "usuario_perfil": str(vinculo["perfil"] or ""),
+                "usuario_permissoes_json": str(vinculo["permissoes_json"] or ""),
+            })
+            if not usuario_tem_permissao("orcamentos", "criar", dict(vinculo)):
+                return "Seu usuário não tem permissão para criar orçamento."
+            total = _formatar_decimal_brl(valor)
+            orcamento = {
+                "cliente": str(cliente_atual["nome"]),
+                "responsavel": str(vinculo["usuario_nome"] or "").strip(),
+                "data": hoje_empresa().isoformat(),
+                "prazo_entrega": str(dados["prazo"]),
+                "validade": validade_data.isoformat(),
+                "canal_venda": "WhatsApp",
+                "centro_custo": "", "centro_custo_id": "",
+                "introducao": "",
+                "tipo": "Serviços",
+                "status": status_inicial_orcamento(eid),
+                "total_produtos": "0,00", "total_servicos": total,
+                "desconto_valor": "0,00", "desconto_percentual": "0,00",
+                "valor_total": total, "forma_pagamento": str(dados["pagamento"]),
+                "observacoes": escopo, "observacoes_internas": "",
+                "origem": "whatsapp", "modo_apresentacao": "global",
+                "descricao_comercial": "SERVICO CONFORME ESCOPO TECNICO APROVADO",
+            }
+            itens = [{
+                "tipo_item": "servico", "descricao": "SERVICO CONFORME ESCOPO TECNICO",
+                "detalhes": "", "quantidade": "1", "valor_unitario": total,
+                "desconto": "0,00", "subtotal": total,
+            }]
+            erro = validar_orcamento_para_salvar(orcamento, itens)
+            if erro:
+                return "Não foi possível validar o orçamento: " + erro
+            orcamento_id, criado = _salvar_orcamento_conn(
+                conn, orcamento, itens, empresa_id=eid,
+                impedir_numero_duplicado=True,
+            )
+            if not criado:
+                return "A numeração entrou em conflito. Envie APROVAR RASCUNHO novamente."
+        dados["orcamento_id"] = orcamento_id
+        dados["orcamento_numero"] = orcamento["numero"]
+        dados.pop("cliente_envio_telefone", None)
+        salvar("criado")
+        app.logger.warning("[WA_ORCAMENTO] gravacao_oficial_id=%s", orcamento_id)
+        return "__WA_ORCAMENTO_CRIADO__:" + str(orcamento_id)
+
+    if comando == "cancelar envio" and etapa == "cliente_envio":
+        dados.pop("cliente_envio_telefone", None)
+        salvar("criado")
+        return "Encaminhamento cancelado. O orçamento oficial foi preservado."
+    if etapa == "aprovado":
+        if comando == "confirmar criacao" or comando == "confirmar criação":
+            return criar_oficial()
+        return "Rascunho antigo aprovado. Responda CONFIRMAR CRIACAO para gerar o orçamento oficial, ou NOVO ORÇAMENTO."
+    if etapa in {"criado", "cliente_envio"}:
+        orcamento_id = int(dados.get("orcamento_id") or 0)
+        if orcamento_id <= 0:
+            return "Registro oficial não identificado. Inicie um novo orçamento."
+        if comando in {"reenviar pdf", "receber pdf", "pdf"}:
+            return "__WA_ORCAMENTO_PDF__:" + str(orcamento_id)
+        if comando == "aprovar rascunho":
+            return "Este orçamento já foi criado. Nenhuma duplicidade gerada. Envie REENVIAR PDF."
+        if comando == "enviar cliente":
+            cliente_envio = conn.execute(
+                "SELECT telefone FROM clientes WHERE id=? AND empresa_id=? AND lower(trim(status))='ativo'",
+                (dados.get("cliente_id"), eid),
+            ).fetchone()
+            destino, erro_numero = _normalizar_destinatario_whatsapp(cliente_envio["telefone"] if cliente_envio else "")
+            if erro_numero or not destino:
+                return "O cliente não possui telefone válido no GestFlow. Atualize o cadastro e tente novamente."
+            if not usuario_tem_permissao("orcamentos", "exportar", perfil):
+                return "Seu usuário não possui permissão para exportar o orçamento."
+            dados["cliente_envio_telefone"] = destino
+            salvar("cliente_envio")
+            return "Confirma encaminhar o PDF do orçamento ao WhatsApp " + destino + "? Responda CONFIRMAR ENVIO ou CANCELAR ENVIO."
+        if etapa == "cliente_envio" and comando == "confirmar envio":
+            cliente_envio = conn.execute(
+                "SELECT telefone FROM clientes WHERE id=? AND empresa_id=? AND lower(trim(status))='ativo'",
+                (dados.get("cliente_id"), eid),
+            ).fetchone()
+            destino, _ = _normalizar_destinatario_whatsapp(cliente_envio["telefone"] if cliente_envio else "")
+            if not destino or destino != dados.get("cliente_envio_telefone"):
+                return "O telefone do cliente mudou. Envie ENVIAR CLIENTE novamente para confirmar o destinatário."
+            if not usuario_tem_permissao("orcamentos", "exportar", perfil):
+                return "Seu usuário não possui permissão para exportar o orçamento."
+            salvar("criado")
+            return "__WA_ORCAMENTO_CLIENTE__:" + str(orcamento_id)
+        return "Orçamento oficial criado. Use REENVIAR PDF, ENVIAR CLIENTE ou NOVO ORÇAMENTO."
     if etapa == "cliente":
         busca = texto[:200].strip()
         rows = conn.execute("""SELECT id,nome FROM clientes WHERE empresa_id=?
@@ -3119,9 +3350,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             (dados["cliente_id"], eid)).fetchone()
         if not cliente or cliente["nome"] != dados["cliente"]:
             return "O cadastro do cliente mudou. Cancele e inicie novamente."
-        salvar("aprovado")
-        app.logger.warning("[WA_ORCAMENTO] rascunho_aprovado")
-        return "Rascunho aprovado e armazenado. Nenhum orçamento definitivo ou PDF foi gerado e nada foi enviado ao cliente."
+        return criar_oficial()
     return "Envie NOVO ORÇAMENTO para iniciar outro rascunho."
 
 
@@ -3284,7 +3513,21 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             app.logger.warning("GestFlow piloto: confirmação de vinculação não aceita pela Meta.")
 
     for remetente, mensagem in respostas_orcamento:
-        if mensagem.startswith("__WA_ORCAMENTO_IA__:"):
+        acao_pdf = ""
+        orcamento_pdf_id = 0
+        if mensagem.startswith("__WA_ORCAMENTO_CRIADO__:"):
+            orcamento_pdf_id = int(mensagem.split(":", 1)[1])
+            acao_pdf = "usuario"
+            mensagem = _wa_orcamento_confirmar_pos_commit(remetente, orcamento_pdf_id)
+        elif mensagem.startswith("__WA_ORCAMENTO_PDF__:"):
+            orcamento_pdf_id = int(mensagem.split(":", 1)[1])
+            acao_pdf = "usuario"
+            mensagem = "Solicitação de PDF recebida. O orçamento já existente será reutilizado."
+        elif mensagem.startswith("__WA_ORCAMENTO_CLIENTE__:"):
+            orcamento_pdf_id = int(mensagem.split(":", 1)[1])
+            acao_pdf = "cliente"
+            mensagem = "Encaminhamento confirmado. Tentando enviar o PDF oficial ao WhatsApp cadastrado do cliente."
+        elif mensagem.startswith("__WA_ORCAMENTO_IA__:"):
             mensagem = _wa_orcamento_ia_resolver(remetente, mensagem.split(":",1)[1])
         if not mensagem:
             continue
@@ -3310,6 +3553,15 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             app.logger.warning("[WA_ORCAMENTO] resposta_aceita_meta=%s", sucesso)
             if not sucesso:
                 break
+        if acao_pdf and orcamento_pdf_id:
+            enviado, detalhe_pdf = _wa_orcamento_pdf_pos_commit(
+                remetente, orcamento_pdf_id, cliente=(acao_pdf == "cliente"),
+            )
+            if acao_pdf == "cliente" or not enviado:
+                enviar_payload_whatsapp(
+                    remetente, {"body": detalhe_pdf}, tipo="text",
+                    texto_log="[resultado do PDF de orçamento]", vinculo_piloto=True,
+                )
 
     for remetente in respostas_teste:
         sucesso, _, _ = enviar_whatsapp(remetente, "GestFlow recebeu seu teste. A conexão do WhatsApp está funcionando.")
@@ -12351,6 +12603,140 @@ def proximo_numero_orcamento(data_orcamento: Any = None) -> str:
             reservar=False,
         )
 
+def _salvar_orcamento_conn(
+    conn: sqlite3.Connection,
+    orcamento: dict[str, str],
+    itens: list[dict[str, str]],
+    *,
+    empresa_id: int,
+    impedir_numero_duplicado: bool = False,
+) -> tuple[int, bool]:
+    # O chamador administra a transacao. Usado pelo painel e pelo webhook.
+    ano_numero = _ano_numero_orcamento(orcamento.get("data"))
+    orcamento["numero"] = _proximo_numero_orcamento_conn(
+        conn,
+        empresa_id,
+        ano_numero,
+        reservar=True,
+    )
+    numero_normalizado = str(orcamento["numero"]).strip()
+
+    if impedir_numero_duplicado:
+        if numero_normalizado:
+            existente = conn.execute(
+                """
+                SELECT id
+                FROM orcamentos
+                WHERE empresa_id = ?
+                  AND LOWER(TRIM(COALESCE(numero, ''))) = LOWER(?)
+                ORDER BY id ASC
+                LIMIT 1
+                """,
+                (empresa_id, numero_normalizado),
+            ).fetchone()
+
+            if existente is not None:
+                orcamento_id_existente = int(existente["id"])
+                return orcamento_id_existente, False
+
+    cursor = conn.execute(
+        """
+        INSERT INTO orcamentos (
+            empresa_id,
+            numero,
+            cliente,
+            responsavel,
+            data,
+            prazo_entrega,
+            validade,
+            canal_venda,
+            centro_custo,
+            centro_custo_id,
+            introducao,
+            tipo,
+            status,
+            total_produtos,
+            total_servicos,
+            desconto_valor,
+            desconto_percentual,
+            valor_total,
+            forma_pagamento,
+            observacoes,
+            observacoes_internas,
+            origem,
+            modo_apresentacao,
+            descricao_comercial,
+            versao,
+            atualizado_em
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+        """,
+        (
+            empresa_id,
+            orcamento["numero"],
+            orcamento["cliente"],
+            orcamento["responsavel"],
+            orcamento["data"],
+            orcamento["prazo_entrega"],
+            orcamento["validade"],
+            orcamento["canal_venda"],
+            orcamento["centro_custo"],
+            orcamento.get("centro_custo_id") or None,
+            orcamento["introducao"],
+            orcamento["tipo"],
+            orcamento["status"],
+            orcamento["total_produtos"],
+            orcamento["total_servicos"],
+            orcamento["desconto_valor"],
+            orcamento["desconto_percentual"],
+            orcamento["valor_total"],
+            orcamento["forma_pagamento"],
+            orcamento["observacoes"],
+            orcamento["observacoes_internas"],
+            str(orcamento.get("origem") or "manual"),
+            normalizar_modo_apresentacao(
+                orcamento.get("modo_apresentacao"),
+                "agrupado",
+            ),
+            str(orcamento.get("descricao_comercial") or ""),
+            agora_empresa().isoformat(timespec="seconds"),
+        ),
+    )
+    orcamento_id = int(cursor.lastrowid)
+
+    for item in itens:
+        if not item["descricao"]:
+            continue
+
+        conn.execute(
+            """
+            INSERT INTO orcamento_itens (
+                empresa_id,
+                orcamento_id,
+                tipo_item,
+                descricao,
+                detalhes,
+                quantidade,
+                valor_unitario,
+                desconto,
+                subtotal
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                empresa_id,
+                orcamento_id,
+                item["tipo_item"],
+                item["descricao"],
+                item["detalhes"],
+                item["quantidade"],
+                item["valor_unitario"],
+                item["desconto"],
+                item["subtotal"],
+            ),
+        )
+
+    return orcamento_id, True
+
+
 def salvar_orcamento_db(
     orcamento: dict[str, str],
     itens: list[dict[str, str]],
@@ -12359,142 +12745,19 @@ def salvar_orcamento_db(
     retornar_criacao: bool = False,
 ) -> int | tuple[int, bool]:
     empresa_id = empresa_logada_id()
-    ano_numero = _ano_numero_orcamento(orcamento.get("data"))
-
     with conectar_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        orcamento["numero"] = _proximo_numero_orcamento_conn(
-            conn,
-            empresa_id,
-            ano_numero,
-            reservar=True,
+        orcamento_id, criado = _salvar_orcamento_conn(
+            conn, orcamento, itens, empresa_id=empresa_id,
+            impedir_numero_duplicado=impedir_numero_duplicado,
         )
-        numero_normalizado = str(orcamento["numero"]).strip()
-
-        if impedir_numero_duplicado:
-            if numero_normalizado:
-                existente = conn.execute(
-                    """
-                    SELECT id
-                    FROM orcamentos
-                    WHERE empresa_id = ?
-                      AND LOWER(TRIM(COALESCE(numero, ''))) = LOWER(?)
-                    ORDER BY id ASC
-                    LIMIT 1
-                    """,
-                    (empresa_id, numero_normalizado),
-                ).fetchone()
-
-                if existente is not None:
-                    orcamento_id_existente = int(existente["id"])
-                    conn.rollback()
-                    if retornar_criacao:
-                        return orcamento_id_existente, False
-                    return orcamento_id_existente
-
-        cursor = conn.execute(
-            """
-            INSERT INTO orcamentos (
-                empresa_id,
-                numero,
-                cliente,
-                responsavel,
-                data,
-                prazo_entrega,
-                validade,
-                canal_venda,
-                centro_custo,
-                centro_custo_id,
-                introducao,
-                tipo,
-                status,
-                total_produtos,
-                total_servicos,
-                desconto_valor,
-                desconto_percentual,
-                valor_total,
-                forma_pagamento,
-                observacoes,
-                observacoes_internas,
-                origem,
-                modo_apresentacao,
-                descricao_comercial,
-                versao,
-                atualizado_em
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-            """,
-            (
-                empresa_id,
-                orcamento["numero"],
-                orcamento["cliente"],
-                orcamento["responsavel"],
-                orcamento["data"],
-                orcamento["prazo_entrega"],
-                orcamento["validade"],
-                orcamento["canal_venda"],
-                orcamento["centro_custo"],
-                orcamento.get("centro_custo_id") or None,
-                orcamento["introducao"],
-                orcamento["tipo"],
-                orcamento["status"],
-                orcamento["total_produtos"],
-                orcamento["total_servicos"],
-                orcamento["desconto_valor"],
-                orcamento["desconto_percentual"],
-                orcamento["valor_total"],
-                orcamento["forma_pagamento"],
-                orcamento["observacoes"],
-                orcamento["observacoes_internas"],
-                str(orcamento.get("origem") or "manual"),
-                normalizar_modo_apresentacao(
-                    orcamento.get("modo_apresentacao"),
-                    "agrupado",
-                ),
-                str(orcamento.get("descricao_comercial") or ""),
-                agora_empresa().isoformat(timespec="seconds"),
-            ),
-        )
-        orcamento_id = int(cursor.lastrowid)
-
-        for item in itens:
-            if not item["descricao"]:
-                continue
-
-            conn.execute(
-                """
-                INSERT INTO orcamento_itens (
-                    empresa_id,
-                    orcamento_id,
-                    tipo_item,
-                    descricao,
-                    detalhes,
-                    quantidade,
-                    valor_unitario,
-                    desconto,
-                    subtotal
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    empresa_id,
-                    orcamento_id,
-                    item["tipo_item"],
-                    item["descricao"],
-                    item["detalhes"],
-                    item["quantidade"],
-                    item["valor_unitario"],
-                    item["desconto"],
-                    item["subtotal"],
-                ),
-            )
-
-        conn.commit()
-
-    garantir_atividade_orcamento(orcamento_id)
-
-    if retornar_criacao:
-        return orcamento_id, True
-
-    return orcamento_id
+        if criado:
+            conn.commit()
+        else:
+            conn.rollback()
+    if criado:
+        garantir_atividade_orcamento(orcamento_id)
+    return (orcamento_id, criado) if retornar_criacao else orcamento_id
 
 
 def listar_orcamentos() -> list[dict[str, Any]]:
