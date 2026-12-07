@@ -3083,7 +3083,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
     row = conn.execute("""SELECT * FROM whatsapp_orcamento_rascunhos
         WHERE telefone=? AND usuario_id=? AND empresa_id=?""", chave).fetchone()
     etapa, dados = "inicio", {}
-    if row and row["sessao_versao"] == versao and row["vinculado_em"] == vinculo["vinculado_em"] and agora-row["atualizado_em"] < 86400:
+    if row and row["sessao_versao"] == versao and row["vinculado_em"] == vinculo["vinculado_em"] and (agora-row["atualizado_em"] < 86400 or row["etapa"] in {"aprovado", "criado", "cliente_envio"}):
         etapa, dados = row["etapa"], json.loads(row["dados_json"])
     def salvar(nova: str) -> None:
         conn.execute("""INSERT INTO whatsapp_orcamento_rascunhos
@@ -3099,6 +3099,8 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             "\nValidade: " + dados["validade"] + "\n\nResponda APROVAR RASCUNHO, EDITAR ESCOPO, EDITAR VALOR, EDITAR PAGAMENTO, EDITAR PRAZO, EDITAR VALIDADE ou CANCELAR. "
             "Após a aprovação, o orçamento será gravado oficialmente e o PDF enviado somente ao usuário vinculado.")
     if comando == "cancelar":
+        if dados.get("orcamento_id"):
+            return "O orçamento oficial já foi criado e não pode ser cancelado por este comando. Envie NOVO ORÇAMENTO para iniciar outro."
         conn.execute("DELETE FROM whatsapp_orcamento_rascunhos WHERE telefone=? AND usuario_id=? AND empresa_id=?", chave)
         return "Rascunho cancelado. Nenhum orçamento comercial foi criado."
     if comando in {"oi", "olá", "ola", "menu", "ajuda"}:
