@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 15:41:27 (America/Bahia)
-# Motivo: Normalizar variação do nono dígito exclusivamente para o remetente autorizado no piloto WhatsApp.
+# Último recode: 2026-12-07 15:54:56 (America/Bahia)
+# Motivo: Implementar piloto de rascunhos de orçamento WhatsApp com coleta, validação e aprovação isoladas por empresa.
 
 from __future__ import annotations
 
@@ -2794,6 +2794,8 @@ def assistente_whatsapp_vinculo() -> Response:
                         if acao == "revogar":
                             conn.execute("UPDATE whatsapp_vinculos SET revogado_em=? WHERE usuario_id=? AND empresa_id=? AND revogado_em IS NULL", (agora, usuario, empresa))
                             conn.execute("DELETE FROM whatsapp_vinculo_codigos WHERE usuario_id=? AND empresa_id=?", (usuario, empresa))
+                            conn.execute("CREATE TABLE IF NOT EXISTS whatsapp_orcamento_rascunhos (telefone TEXT NOT NULL, usuario_id INTEGER NOT NULL, empresa_id INTEGER NOT NULL, sessao_versao INTEGER NOT NULL, vinculado_em INTEGER NOT NULL, etapa TEXT NOT NULL, dados_json TEXT NOT NULL, atualizado_em INTEGER NOT NULL, PRIMARY KEY(telefone,usuario_id,empresa_id))")
+                            conn.execute("DELETE FROM whatsapp_orcamento_rascunhos WHERE usuario_id=? AND empresa_id=?", (usuario, empresa))
                             aviso = "Vinculação e códigos pendentes revogados."
                         elif acao == "gerar":
                             numero, _ = _normalizar_destinatario_whatsapp(request.form.get("telefone"))
@@ -2834,6 +2836,131 @@ def assistente_whatsapp_vinculo() -> Response:
     return resposta
 
 
+def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, tipo: str) -> str:
+    numero = _wa_vinculo_numero_autorizado(remetente)
+    if not numero or not _wa_vinculo_habilitado():
+        return ""
+    _wa_vinculo_tabelas(conn)
+    vinculo = conn.execute("""SELECT v.*, u.perfil, u.permissoes_json, e.modulos_ativos
+        FROM whatsapp_vinculos v JOIN usuarios u ON u.id=v.usuario_id AND u.empresa_id=v.empresa_id
+        JOIN empresas e ON e.id=v.empresa_id
+        WHERE v.telefone=? AND v.revogado_em IS NULL""", (numero,)).fetchone()
+    if not vinculo:
+        return ""
+    uid, eid, versao = int(vinculo["usuario_id"]), int(vinculo["empresa_id"]), int(vinculo["sessao_versao"])
+    if not _wa_vinculo_identidade(conn, uid, eid, versao):
+        return ""
+    if not normalizar_modulos_empresa(vinculo["modulos_ativos"]).get("orcamentos", False):
+        return "O módulo de orçamentos está desativado para sua empresa."
+    perfil = dict(vinculo)
+    if not all(usuario_tem_permissao("orcamentos", acao, perfil) for acao in ("visualizar", "criar", "editar")):
+        return "Seu usuário não tem permissão para preparar orçamentos."
+    if not usuario_tem_permissao("clientes", "visualizar", perfil):
+        return "Seu usuário não tem permissão para consultar clientes."
+    if tipo != "text":
+        return "Nesta primeira versão, envie sua solicitação em texto. Áudio ainda não está habilitado."
+    texto = texto.strip()
+    if not texto or len(texto) > 2500:
+        return "Envie uma mensagem de até 2.500 caracteres."
+    comando = texto.casefold()
+    conn.execute("""CREATE TABLE IF NOT EXISTS whatsapp_orcamento_rascunhos (
+        telefone TEXT NOT NULL, usuario_id INTEGER NOT NULL, empresa_id INTEGER NOT NULL,
+        sessao_versao INTEGER NOT NULL, vinculado_em INTEGER NOT NULL, etapa TEXT NOT NULL,
+        dados_json TEXT NOT NULL, atualizado_em INTEGER NOT NULL,
+        PRIMARY KEY(telefone,usuario_id,empresa_id))""")
+    agora = _wa_vinculo_agora()
+    chave = (numero, uid, eid)
+    row = conn.execute("""SELECT * FROM whatsapp_orcamento_rascunhos
+        WHERE telefone=? AND usuario_id=? AND empresa_id=?""", chave).fetchone()
+    etapa, dados = "inicio", {}
+    if row and row["sessao_versao"] == versao and row["vinculado_em"] == vinculo["vinculado_em"] and agora-row["atualizado_em"] < 86400:
+        etapa, dados = row["etapa"], json.loads(row["dados_json"])
+    def salvar(nova: str) -> None:
+        conn.execute("""INSERT INTO whatsapp_orcamento_rascunhos
+            (telefone,usuario_id,empresa_id,sessao_versao,vinculado_em,etapa,dados_json,atualizado_em)
+            VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(telefone,usuario_id,empresa_id) DO UPDATE SET
+            sessao_versao=excluded.sessao_versao,vinculado_em=excluded.vinculado_em,
+            etapa=excluded.etapa,dados_json=excluded.dados_json,atualizado_em=excluded.atualizado_em""",
+            (*chave, versao, vinculo["vinculado_em"], nova, json.dumps(dados, ensure_ascii=False), agora))
+    def previa() -> str:
+        return ("*Prévia do orçamento — rascunho*\nCliente: " + dados["cliente"] +
+            "\nEscopo: " + dados["escopo"] + "\nValor global: R$ " + dados["valor"] +
+            "\nPagamento: " + dados["pagamento"] + "\nPrazo de entrega: " + dados["prazo"] +
+            "\nValidade: " + dados["validade"] + "\n\nResponda APROVAR RASCUNHO ou CANCELAR. "
+            "A aprovação não grava nem envia um orçamento definitivo nesta versão.")
+    if comando == "cancelar":
+        conn.execute("DELETE FROM whatsapp_orcamento_rascunhos WHERE telefone=? AND usuario_id=? AND empresa_id=?", chave)
+        return "Rascunho cancelado. Nenhum orçamento comercial foi criado."
+    if comando in {"oi", "olá", "ola", "menu", "ajuda"}:
+        return ("GestFlow — Assistente de Orçamentos\nEnvie NOVO ORÇAMENTO para iniciar, "
+            "CONTINUAR para retomar ou CANCELAR para descartar o rascunho.")
+    if comando in {"novo orçamento", "novo orcamento", "orçamento", "orcamento"}:
+        if etapa not in {"inicio", "aprovado"}:
+            return "Já existe um rascunho em andamento. Envie CONTINUAR ou CANCELAR antes de iniciar outro."
+        dados.clear()
+        salvar("cliente")
+        return "Qual é o cliente? Informe o nome cadastrado no GestFlow."
+    if etapa == "inicio":
+        if "orçamento" in comando or "orcamento" in comando or "proposta" in comando:
+            salvar("cliente")
+            return "Vamos preparar o orçamento. Qual é o nome do cliente cadastrado?"
+        return "Envie NOVO ORÇAMENTO para iniciar."
+    perguntas = {"cliente":"Informe o nome do cliente cadastrado.", "escopo":"Descreva o serviço e o escopo.",
+        "valor":"Informe o valor global em reais, por exemplo 3500,00.",
+        "pagamento":"Informe a condição de pagamento.", "prazo":"Informe o prazo de entrega.",
+        "validade":"Informe a validade da proposta."}
+    if comando == "continuar":
+        if etapa == "confirmacao":
+            return previa()
+        if etapa == "aprovado":
+            return "Seu rascunho já foi aprovado. Nenhum orçamento definitivo foi criado. Envie NOVO ORÇAMENTO para iniciar outro."
+        return perguntas.get(etapa, "Envie CANCELAR para reiniciar.")
+    if etapa == "cliente":
+        busca = texto[:200].strip()
+        rows = conn.execute("""SELECT id,nome FROM clientes WHERE empresa_id=?
+            AND lower(trim(status))='ativo' AND instr(lower(nome),lower(?))>0
+            ORDER BY nome,id LIMIT 6""", (eid, busca)).fetchall()
+        exatos = [r for r in rows if r["nome"].casefold() == busca.casefold()]
+        if len(exatos) == 1:
+            rows = exatos
+        if len(rows) != 1:
+            return ("Cliente não encontrado. Informe o nome cadastrado." if not rows else
+                "Encontrei mais de um cliente. Informe o nome completo:\n" + "\n".join(r["nome"] for r in rows))
+        dados.update(cliente_id=int(rows[0]["id"]), cliente=rows[0]["nome"])
+        salvar("escopo")
+        return "Cliente: " + dados["cliente"] + "\nDescreva o serviço e o escopo."
+    if etapa == "valor":
+        valor = texto.replace("R$", "").strip()
+        if not re.fullmatch(r"(?:[0-9]{1,9}|[0-9]{1,3}(?:\.[0-9]{3}){1,2})(?:,[0-9]{1,2})?", valor):
+            return perguntas["valor"]
+        dec = _decimal_moeda(valor.replace(".", ""))
+        if not dec.is_finite() or dec <= 0 or dec > Decimal("999999999.99"):
+            return "Informe um valor positivo válido."
+        dados["valor"] = _formatar_decimal_brl(dec)
+        salvar("pagamento")
+        return perguntas["pagamento"]
+    if etapa in {"escopo", "pagamento", "prazo", "validade"}:
+        if comando == "aprovar rascunho":
+            return perguntas[etapa]
+        if len(texto) > (1200 if etapa == "escopo" else 200):
+            return "Resuma esta informação e envie novamente."
+        dados[etapa] = texto
+        proxima = {"escopo":"valor","pagamento":"prazo","prazo":"validade","validade":"confirmacao"}[etapa]
+        salvar(proxima)
+        return previa() if proxima == "confirmacao" else perguntas[proxima]
+    if etapa == "confirmacao":
+        if comando != "aprovar rascunho":
+            return previa()
+        cliente = conn.execute("SELECT nome FROM clientes WHERE id=? AND empresa_id=? AND lower(trim(status))='ativo'",
+            (dados["cliente_id"], eid)).fetchone()
+        if not cliente or cliente["nome"] != dados["cliente"]:
+            return "O cadastro do cliente mudou. Cancele e inicie novamente."
+        salvar("aprovado")
+        app.logger.warning("[WA_ORCAMENTO] rascunho_aprovado")
+        return "Rascunho aprovado e armazenado. Nenhum orçamento definitivo ou PDF foi gerado e nada foi enviado ao cliente."
+    return "Envie NOVO ORÇAMENTO para iniciar outro rascunho."
+
+
 def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> tuple[int, int]:
     hash_requisicao = _hash_whatsapp(corpo_bruto)
     eventos = _extrair_eventos_whatsapp(payload, hash_requisicao)
@@ -2846,6 +2973,7 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
     teste_phone_id = _variavel_ambiente_whatsapp("WHATSAPP_PHONE_NUMBER_ID")
     respostas_teste: list[str] = []
     respostas_vinculo: list[tuple[str, str]] = []
+    respostas_orcamento: list[tuple[str, str]] = []
 
     app.logger.warning("[WA_WEBHOOK] eventos_extraidos=%s mensagens_recebidas=%s", len(eventos), sum(e.get("event_type") == "message_received" for e in eventos))
     with conectar_db() as conn:
@@ -2862,7 +2990,16 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
                     _wa_vinculo_piloto(str(evento.get("sender_phone") or "")))
                 evento["message_text"] = "[vinculação protegida]"
                 evento["payload_json"] = "{}"
-            integracao = None if eh_vinculo else _buscar_integracao_whatsapp(
+            eh_piloto_orcamento = bool(not eh_vinculo and _wa_vinculo_habilitado()
+                and teste_waba_id and evento.get("waba_id") == teste_waba_id
+                and teste_phone_id and evento.get("phone_number_id") == teste_phone_id
+                and evento.get("event_type") == "message_received" and evento.get("field_name") == "messages"
+                and evento.get("message_id") and _wa_vinculo_piloto(str(evento.get("sender_phone") or ""))
+                and texto_vinculo.upper() != "TESTE GESTFLOW 9942")
+            if eh_piloto_orcamento:
+                evento["message_text"] = "[mensagem do assistente protegida]"
+                evento["payload_json"] = "{}"
+            integracao = None if eh_vinculo or eh_piloto_orcamento else _buscar_integracao_whatsapp(
                 conn,
                 str(evento.get("phone_number_id") or ""),
                 str(evento.get("waba_id") or ""),
@@ -2933,6 +3070,10 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
                     resposta_vinculo = _wa_vinculo_receber(conn, remetente, texto_vinculo)
                     if resposta_vinculo:
                         respostas_vinculo.append((remetente, resposta_vinculo))
+                if eh_piloto_orcamento:
+                    resposta_orcamento = _wa_orcamento_receber(conn, remetente, texto_vinculo, str(evento.get("message_type") or ""))
+                    if resposta_orcamento:
+                        respostas_orcamento.append((remetente, resposta_orcamento))
                 if (
                     teste_ativo
                     and teste_waba_id and evento.get("waba_id") == teste_waba_id
@@ -2977,6 +3118,11 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
         app.logger.warning("[WA_VINCULO] resposta_aceita_meta=%s", sucesso)
         if not sucesso:
             app.logger.warning("GestFlow piloto: confirmação de vinculação não aceita pela Meta.")
+
+    for remetente, mensagem in respostas_orcamento:
+        sucesso, _, _ = enviar_payload_whatsapp(remetente, {"body": mensagem}, tipo="text",
+            texto_log="[resposta do assistente de orçamentos]", vinculo_piloto=True)
+        app.logger.warning("[WA_ORCAMENTO] resposta_aceita_meta=%s", sucesso)
 
     for remetente in respostas_teste:
         sucesso, _, _ = enviar_whatsapp(remetente, "GestFlow recebeu seu teste. A conexão do WhatsApp está funcionando.")
