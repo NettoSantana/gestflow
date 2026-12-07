@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 16:17:00 (America/Bahia)
-# Motivo: Aceitar valores monetários com sufixo real/reais no piloto de orçamentos WhatsApp.
+# Último recode: 2026-12-07 16:44:46 (America/Bahia)
+# Motivo: Elaborar e revisar escopo por IA no piloto WhatsApp fora da transação SQLite.
 
 from __future__ import annotations
 
@@ -2836,6 +2836,86 @@ def assistente_whatsapp_vinculo() -> Response:
     return resposta
 
 
+def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
+    numero = _wa_vinculo_numero_autorizado(remetente)
+    if not numero or not _wa_vinculo_habilitado():
+        return ""
+    def carregar(conn: sqlite3.Connection):
+        row = conn.execute("""SELECT r.*, u.perfil, u.permissoes_json, e.modulos_ativos
+            FROM whatsapp_orcamento_rascunhos r JOIN whatsapp_vinculos v
+            ON v.telefone=r.telefone AND v.usuario_id=r.usuario_id AND v.empresa_id=r.empresa_id
+            AND v.sessao_versao=r.sessao_versao AND v.vinculado_em=r.vinculado_em
+            JOIN usuarios u ON u.id=r.usuario_id AND u.empresa_id=r.empresa_id
+            JOIN empresas e ON e.id=r.empresa_id
+            WHERE r.telefone=? AND r.etapa='escopo_ia' AND v.revogado_em IS NULL""", (numero,)).fetchone()
+        if not row or _wa_vinculo_agora()-row["atualizado_em"] >= 86400:
+            return None
+        if not _wa_vinculo_identidade(conn, row["usuario_id"], row["empresa_id"], row["sessao_versao"]):
+            return None
+        if not normalizar_modulos_empresa(row["modulos_ativos"]).get("orcamentos", False):
+            return None
+        if not all(usuario_tem_permissao("orcamentos", a, dict(row)) for a in ("visualizar", "criar", "editar")):
+            return None
+        if not usuario_tem_permissao("clientes", "visualizar", dict(row)):
+            return None
+        dados = json.loads(row["dados_json"])
+        return (row, dados) if dados.get("escopo_token") == token else None
+    conn = conectar_db()
+    try:
+        atual = carregar(conn)
+    finally:
+        conn.close()
+    if not atual:
+        return ""
+    row, dados = atual
+    contexto = dados.get("escopo_contexto", "")
+    rodada = int(dados.get("escopo_rodada", 0))
+    resposta = None
+    api_key = str(getattr(config, "OPENAI_API_KEY", "") or os.environ.get("OPENAI_API_KEY", "")).strip()
+    if api_key:
+        try:
+            payload = {"model": str(getattr(config, "OPENAI_MODEL", "") or os.environ.get("OPENAI_MODEL", "") or "gpt-4.1-mini"),
+                "store": False, "max_output_tokens": 650,
+                "input": [{"role":"system","content":"Elabore escopo comercial de manutenção ou projeto em português. Use apenas fatos fornecidos. Não invente medidas, materiais, obrigações, normas, preços ou prazos. Se faltarem detalhes essenciais, faça até três perguntas curtas. Se solicitado gerar com os dados disponíveis, ou na terceira rodada, redija um escopo conservador com lacunas explicitamente a definir. Retorne somente JSON com tipo pergunta ou escopo e texto até 1200 caracteres. Não execute ações."},
+                {"role":"user","content":json.dumps({"descricao":contexto,"ultima_pergunta":dados.get("escopo_pergunta",""),"rodada":rodada,"gerar_agora":dados.get("escopo_gerar",False)},ensure_ascii=False)}]}
+            req = urllib.request.Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode("utf-8"),
+                headers={"Authorization":f"Bearer {api_key}","Content-Type":"application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=12) as http:
+                resultado = json.loads(http.read().decode("utf-8"))
+            bruto = "".join(str(c.get("text") or "") for i in resultado.get("output",[]) for c in i.get("content",[]) if c.get("type")=="output_text")
+            candidato = json.loads(bruto)
+            if isinstance(candidato, dict) and candidato.get("tipo") in {"pergunta","escopo"} and isinstance(candidato.get("texto"),str) and 0 < len(candidato["texto"].strip()) <= 1200:
+                if candidato["tipo"] == "escopo" or (rodada < 3 and not dados.get("escopo_gerar")):
+                    resposta = candidato
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+    conn = conectar_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        atual = carregar(conn)
+        if not atual or atual[0]["dados_json"] != row["dados_json"]:
+            return ""
+        dados.pop("escopo_token", None)
+        dados.pop("escopo_gerar", None)
+        if resposta and resposta["tipo"] == "pergunta":
+            etapa = "escopo"
+            dados["escopo_pergunta"] = resposta["texto"].strip()
+            mensagem = dados["escopo_pergunta"] + "\n\nOu envie GERAR ESCOPO para usar os dados disponíveis."
+        else:
+            etapa = "escopo_revisao"
+            dados["escopo"] = resposta["texto"].strip() if resposta else contexto[:1200]
+            dados.pop("escopo_pergunta", None)
+            mensagem = ("" if resposta else "IA indisponível. Revise a descrição original:\n") + "*Escopo para revisão*\n" + dados["escopo"] + "\n\nEnvie APROVAR ESCOPO ou descreva os ajustes."
+        conn.execute("""UPDATE whatsapp_orcamento_rascunhos SET etapa=?,dados_json=?,atualizado_em=?
+            WHERE telefone=? AND usuario_id=? AND empresa_id=?""",
+            (etapa,json.dumps(dados,ensure_ascii=False),_wa_vinculo_agora(),numero,row["usuario_id"],row["empresa_id"]))
+        conn.commit()
+        app.logger.warning("[WA_ORCAMENTO_IA] resultado=%s", resposta["tipo"] if resposta else "fallback")
+        return mensagem
+    finally:
+        conn.close()
+
+
 def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, tipo: str) -> str:
     numero = _wa_vinculo_numero_autorizado(remetente)
     if not numero or not _wa_vinculo_habilitado():
@@ -2886,7 +2966,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         return ("*Prévia do orçamento — rascunho*\nCliente: " + dados["cliente"] +
             "\nEscopo: " + dados["escopo"] + "\nValor global: R$ " + dados["valor"] +
             "\nPagamento: " + dados["pagamento"] + "\nPrazo de entrega: " + dados["prazo"] +
-            "\nValidade: " + dados["validade"] + "\n\nResponda APROVAR RASCUNHO ou CANCELAR. "
+            "\nValidade: " + dados["validade"] + "\n\nResponda APROVAR RASCUNHO, EDITAR ESCOPO ou CANCELAR. "
             "A aprovação não grava nem envia um orçamento definitivo nesta versão.")
     if comando == "cancelar":
         conn.execute("DELETE FROM whatsapp_orcamento_rascunhos WHERE telefone=? AND usuario_id=? AND empresa_id=?", chave)
@@ -2914,6 +2994,12 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             return previa()
         if etapa == "aprovado":
             return "Seu rascunho já foi aprovado. Nenhum orçamento definitivo foi criado. Envie NOVO ORÇAMENTO para iniciar outro."
+        if etapa == "escopo_ia":
+            return "__WA_ORCAMENTO_IA__:" + dados["escopo_token"]
+        if etapa == "escopo_revisao":
+            return "*Escopo para revisão*\n" + dados["escopo"] + "\n\nEnvie APROVAR ESCOPO ou descreva os ajustes."
+        if etapa == "escopo" and dados.get("escopo_pergunta"):
+            return dados["escopo_pergunta"] + "\nOu envie GERAR ESCOPO."
         return perguntas.get(etapa, "Envie CANCELAR para reiniciar.")
     if etapa == "cliente":
         busca = texto[:200].strip()
@@ -2939,7 +3025,30 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         dados["valor"] = _formatar_decimal_brl(dec)
         salvar("pagamento")
         return perguntas["pagamento"]
-    if etapa in {"escopo", "pagamento", "prazo", "validade"}:
+    if etapa == "escopo_ia":
+        return "Escopo em processamento. Envie CONTINUAR para retomar ou CANCELAR."
+    if etapa == "escopo_revisao" and comando == "aprovar escopo":
+        proxima = "confirmacao" if all(dados.get(c) for c in ("valor","pagamento","prazo","validade")) else "valor"
+        salvar(proxima)
+        return previa() if proxima == "confirmacao" else perguntas[proxima]
+    if etapa in {"escopo", "escopo_revisao"}:
+        if comando in {"aprovar rascunho","aprovar escopo"}:
+            return "Descreva o serviço antes de aprovar."
+        contexto = str(dados.get("escopo_contexto") or dados.get("escopo") or "")
+        gerar = comando == "gerar escopo"
+        if gerar and not contexto:
+            return "Descreva o serviço antes de gerar o escopo."
+        if not gerar:
+            if len(texto) > 1200 or len(contexto) + len(texto) > 5000:
+                return "Resuma os ajustes ou envie GERAR ESCOPO."
+            contexto = (contexto + "\n" + texto).strip()
+        dados["escopo_contexto"] = contexto
+        dados["escopo_rodada"] = int(dados.get("escopo_rodada",0)) + 1
+        dados["escopo_gerar"] = gerar
+        dados["escopo_token"] = secrets.token_hex(16)
+        salvar("escopo_ia")
+        return "__WA_ORCAMENTO_IA__:" + dados["escopo_token"]
+    if etapa in {"pagamento", "prazo", "validade"}:
         if comando == "aprovar rascunho":
             return perguntas[etapa]
         if len(texto) > (1200 if etapa == "escopo" else 200):
@@ -2949,6 +3058,10 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         salvar(proxima)
         return previa() if proxima == "confirmacao" else perguntas[proxima]
     if etapa == "confirmacao":
+        if comando == "editar escopo":
+            dados["escopo_rodada"] = 0
+            salvar("escopo_revisao")
+            return "*Escopo atual*\n" + dados["escopo"] + "\n\nDescreva os ajustes ou envie APROVAR ESCOPO."
         if comando != "aprovar rascunho":
             return previa()
         cliente = conn.execute("SELECT nome FROM clientes WHERE id=? AND empresa_id=? AND lower(trim(status))='ativo'",
@@ -3120,6 +3233,10 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             app.logger.warning("GestFlow piloto: confirmação de vinculação não aceita pela Meta.")
 
     for remetente, mensagem in respostas_orcamento:
+        if mensagem.startswith("__WA_ORCAMENTO_IA__:"):
+            mensagem = _wa_orcamento_ia_resolver(remetente, mensagem.split(":",1)[1])
+        if not mensagem:
+            continue
         sucesso, _, _ = enviar_payload_whatsapp(remetente, {"body": mensagem}, tipo="text",
             texto_log="[resposta do assistente de orçamentos]", vinculo_piloto=True)
         app.logger.warning("[WA_ORCAMENTO] resposta_aceita_meta=%s", sucesso)
