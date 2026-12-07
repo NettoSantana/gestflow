@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 15:30:01 (America/Bahia)
-# Motivo: Diagnosticar a vinculação WhatsApp sem registrar códigos, tokens ou números.
+# Último recode: 2026-12-07 15:41:27 (America/Bahia)
+# Motivo: Normalizar variação do nono dígito exclusivamente para o remetente autorizado no piloto WhatsApp.
 
 from __future__ import annotations
 
@@ -2656,10 +2656,25 @@ def _wa_vinculo_habilitado() -> bool:
                 _variavel_ambiente_whatsapp("WHATSAPP_PHONE_NUMBER_ID"))
 
 
-def _wa_vinculo_piloto(numero: str) -> bool:
-    return bool(re.fullmatch(r"[1-9][0-9]{9,14}", numero) and numero in {
+def _wa_vinculo_numero_autorizado(numero: str) -> str:
+    if not re.fullmatch(r"[1-9][0-9]{9,14}", numero):
+        return ""
+    autorizados = {
         item.strip() for item in _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_REMETENTES").split(",")
-    })
+        if re.fullmatch(r"[1-9][0-9]{9,14}", item.strip())
+    }
+    def referencia(valor: str) -> str:
+        if re.fullmatch(r"55[1-9][0-9]9[6-9][0-9]{7}", valor):
+            return valor[:4] + valor[5:]
+        return valor
+    correspondentes = {item for item in autorizados if referencia(item) == referencia(numero)}
+    if len(correspondentes) != 1:
+        return ""
+    return next(iter(correspondentes))
+
+
+def _wa_vinculo_piloto(numero: str) -> bool:
+    return bool(_wa_vinculo_numero_autorizado(numero))
 
 
 def _wa_vinculo_tabelas(conn: sqlite3.Connection) -> None:
@@ -2694,9 +2709,12 @@ def _wa_vinculo_identidade(conn: sqlite3.Connection, usuario: int, empresa: int,
 
 
 def _wa_vinculo_receber(conn: sqlite3.Connection, numero: str, texto: str) -> str:
-    if not _wa_vinculo_habilitado() or not _wa_vinculo_piloto(numero):
-        app.logger.warning("[WA_VINCULO] bloqueado: habilitado=%s remetente_autorizado=%s", _wa_vinculo_habilitado(), _wa_vinculo_piloto(numero))
+    numero_autorizado = _wa_vinculo_numero_autorizado(numero)
+    if not _wa_vinculo_habilitado() or not numero_autorizado:
+        app.logger.warning("[WA_VINCULO] bloqueado: habilitado=%s remetente_autorizado=%s", _wa_vinculo_habilitado(), bool(numero_autorizado))
         return ""
+    app.logger.warning("[WA_VINCULO] normalizacao_nono_digito=%s", numero != numero_autorizado)
+    numero = numero_autorizado
     _wa_vinculo_tabelas(conn)
     agora = _wa_vinculo_agora()
     janela = agora // 600
@@ -2779,7 +2797,8 @@ def assistente_whatsapp_vinculo() -> Response:
                             aviso = "Vinculação e códigos pendentes revogados."
                         elif acao == "gerar":
                             numero, _ = _normalizar_destinatario_whatsapp(request.form.get("telefone"))
-                            if not _wa_vinculo_piloto(numero):
+                            numero = _wa_vinculo_numero_autorizado(numero)
+                            if not numero:
                                 erro, http_status = "Número indisponível para o piloto. Confira seu WhatsApp pessoal.", 403
                             else:
                                 telefone = numero
