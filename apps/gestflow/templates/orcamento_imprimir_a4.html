@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\orcamento_imprimir_a4.html
-Último recode: 2026-11-14 06:47:08 (America/Bahia)
-Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
+Último recode: 2026-12-07 (America/Bahia)
+Motivo: Preservar layout A4 e exibir pagamento, validade e acesso ao PDF oficial.
 #}
 
 <!DOCTYPE html>
@@ -86,7 +86,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
         }        .logo-img {
             width: 100%;
             height: 100%;
-            object-fit: cover;
+            object-fit: contain;
             display: block;
             background: transparent;
             padding: 0;
@@ -509,7 +509,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
 
     <div class="print-actions">
         <a class="print-button back-button" href="/orcamentos/{{ orcamento.id }}">Voltar</a>
-        <button class="print-button" onclick="window.print()">Imprimir A4</button>
+        <a class="print-button" href="{{ url_for('imprimir_orcamento_a4', orcamento_id=orcamento.id, pdf=1) }}" target="_blank" rel="noopener">Imprimir A4 / PDF</a>
     </div>
 
     <main class="page">
@@ -557,6 +557,9 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
         </p>
 
         <div class="section-title">PREVISÃO DE ENTREGA: {{ orcamento.prazo_entrega or '-' }}</div>
+        <table class="info-table">
+            <tbody><tr><td class="label">Pagamento:</td><td>{{ orcamento.forma_pagamento or '-' }}</td><td class="label">Validade:</td><td>{{ orcamento.validade or '-' }}</td></tr></tbody>
+        </table>
 
         <div class="section-title">DADOS DO CLIENTE</div>
         <table class="info-table">

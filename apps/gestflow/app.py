@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 17:52:00 (America/Bahia)
-# Motivo: Criacao oficial de orcamentos aprovados via WhatsApp, idempotencia e envio do PDF A4 apos commit.
+# Último recode: 2026-12-07 (America/Bahia)
+# Motivo: Unificar PDF A4 do painel e WhatsApp com Chromium e preservar os recursos locais.
 
 from __future__ import annotations
 
@@ -42255,8 +42255,18 @@ def imprimir_orcamento_a4(orcamento_id: int) -> str | Response:
     orcamento = buscar_orcamento_por_id(orcamento_id)
     if orcamento is None:
         return redirect(url_for("orcamentos"))
+    if request.args.get("pdf") == "1":
+        if not usuario_tem_permissao("orcamentos", "exportar"):
+            return Response("Acesso negado.", status=403)
+        pdf, nome = _gerar_pdf_whatsapp_modulo("orcamento", orcamento)
+        return send_file(io.BytesIO(pdf), mimetype="application/pdf",
+                         download_name=nome, as_attachment=False, max_age=0)
+    return _renderizar_orcamento_a4(orcamento)
 
-    orcamento = formatar_datas_documento_exibicao(orcamento, ("data", "validade"))
+
+def _renderizar_orcamento_a4(registro: dict[str, Any]) -> str:
+    orcamento_id = int(registro["id"])
+    orcamento = formatar_datas_documento_exibicao(dict(registro), ("data", "validade"))
     itens = listar_orcamento_itens(orcamento_id)
     itens_produtos = [dict(item) for item in itens if item["tipo_item"] == "produto"]
     for item in itens_produtos:
@@ -48473,25 +48483,7 @@ def _renderizar_html_pdf_whatsapp(modulo: str, registro: dict[str, Any]) -> str:
     registro_id = int(registro.get("id") or 0)
 
     if modulo == "orcamento":
-        orcamento = formatar_datas_documento_exibicao(dict(registro), ("data", "validade"))
-        itens = listar_orcamento_itens(registro_id)
-        itens_apresentacao = listar_orcamento_apresentacao_itens(registro_id)
-        dados_gerador = buscar_orcamento_gerador_dados(registro_id)
-        if normalizar_modo_apresentacao(orcamento.get("modo_apresentacao"), "agrupado") != "detalhado" and not itens_apresentacao:
-            itens_apresentacao = montar_apresentacao_padrao_orcamento(orcamento, itens)
-        contexto = montar_contexto_impressao(orcamento.get("cliente"))
-        return render_template(
-            "orcamento_imprimir_a4.html",
-            orcamento=orcamento,
-            itens=itens,
-            itens_produtos=[item for item in itens if item["tipo_item"] == "produto"],
-            itens_servicos=[item for item in itens if item["tipo_item"] == "servico"],
-            itens_apresentacao=itens_apresentacao,
-            empresa=contexto["empresa"],
-            loja=contexto["loja"],
-            cliente=contexto["cliente"],
-            escopo_formatado=formatar_escopo_orcamento(orcamento.get("observacoes"), dados_gerador),
-        )
+        return _renderizar_orcamento_a4(registro)
 
     if modulo == "venda":
         itens = listar_venda_itens(registro_id)
@@ -48572,7 +48564,59 @@ def _recursos_locais_html_pdf(html_documento: str) -> str:
     return resultado
 
 
+def _gerar_pdf_orcamento_chromium(registro: dict[str, Any]) -> bytes:
+    from playwright.sync_api import sync_playwright
+    import mimetypes
+
+    empresa_id = int(session.get("empresa_id") or 0)
+    if not empresa_id or int(registro.get("empresa_id") or 0) != empresa_id:
+        raise PermissionError("Empresa do orçamento incompatível.")
+    documento = _renderizar_orcamento_a4(registro)
+    origem = "https://gestflow-pdf.invalid"
+    diretorios = {
+        "/static/": BASE_DIR / "static",
+        "/uploads/logos/": UPLOAD_DIR,
+        "/uploads/produtos/": PRODUTOS_FOTOS_DIR,
+    }
+
+    def recurso_local(route):
+        endereco = urllib.parse.urlsplit(route.request.url)
+        if endereco.scheme != "https" or endereco.netloc != "gestflow-pdf.invalid":
+            return route.abort()
+        if endereco.path == "/documento":
+            return route.fulfill(status=200, content_type="text/html; charset=utf-8", body=documento)
+        caminho = urllib.parse.unquote(endereco.path)
+        for prefixo, raiz in diretorios.items():
+            if caminho.startswith(prefixo):
+                relativo = caminho[len(prefixo):]
+                arquivo = (raiz / relativo).resolve()
+                if not arquivo.is_relative_to(raiz.resolve()) or not arquivo.is_file():
+                    return route.abort()
+                if prefixo.startswith("/uploads/") and not arquivo.name.startswith(f"empresa_{empresa_id}_"):
+                    return route.abort()
+                return route.fulfill(path=str(arquivo), content_type=mimetypes.guess_type(str(arquivo))[0] or "application/octet-stream")
+        return route.abort()
+
+    with sync_playwright() as playwright:
+        navegador = playwright.chromium.launch(headless=True, args=["--disable-dev-shm-usage"])
+        try:
+            contexto = navegador.new_context(viewport={"width": 794, "height": 1123}, java_script_enabled=False)
+            contexto.route("**/*", recurso_local)
+            pagina = contexto.new_page()
+            pagina.goto(origem + "/documento", wait_until="load", timeout=20000)
+            pagina.emulate_media(media="print")
+            pdf = pagina.pdf(format="A4", prefer_css_page_size=True,
+                             print_background=True, display_header_footer=False)
+        finally:
+            navegador.close()
+    if not pdf.startswith(b"%PDF"):
+        raise RuntimeError("Chromium não gerou um PDF válido.")
+    return pdf
+
+
 def _gerar_pdf_whatsapp_modulo(modulo: str, registro: dict[str, Any]) -> tuple[bytes, str]:
+    if modulo == "orcamento":
+        return _gerar_pdf_orcamento_chromium(registro), _nome_arquivo_pdf_whatsapp(modulo, registro)
     try:
         from weasyprint import HTML
     except ImportError as exc:

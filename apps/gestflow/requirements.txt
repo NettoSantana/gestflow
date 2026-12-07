@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\requirements.txt
-# Último recode: 2026-11-14 08:12:44 (America/Bahia)
-# Motivo: Adicionar bibliotecas criptográficas necessárias para diagnosticar A1 e assinar DPS localmente.
+# Último recode: 2026-12-07 (America/Bahia)
+# Motivo: Adicionar Playwright para renderização oficial dos orçamentos A4.
 
 Flask==3.0.2
 twilio==9.0.4
@@ -12,3 +12,4 @@ mercadopago==3.4.0
 qrcode==8.2
 cryptography==46.0.4
 lxml==6.1.1
+playwright==1.51.0
