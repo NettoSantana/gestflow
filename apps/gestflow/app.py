@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 17:01:28 (America/Bahia)
-# Motivo: Validar respostas estruturadas da IA, repetir falhas e aprimorar escopos técnicos WhatsApp.
+# Último recode: 2026-12-07 17:19:21 (America/Bahia)
+# Motivo: Padronizar escopos industriais numerados em caixa alta e preservar textos extensos no WhatsApp.
 
 from __future__ import annotations
 
@@ -2877,22 +2877,22 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
         try:
             gerar = bool(dados.get("escopo_gerar")) or rodada >= 6 or tentativa == 2
             payload = {"model": str(getattr(config, "OPENAI_MODEL", "") or os.environ.get("OPENAI_MODEL", "") or "gpt-4.1-mini"),
-                "store": False, "max_output_tokens": 900,
+                "store": False, "max_output_tokens": 6000,
                 "text":{"format":{"type":"json_schema","name":"escopo_whatsapp","strict":True,
                     "schema":{"type":"object","properties":{"tipo":{"type":"string","enum":["pergunta","escopo"]},
                         "texto":{"type":"string"}},"required":["tipo","texto"],"additionalProperties":False}}},
-                "input": [{"role":"system","content":"Você redige escopos técnicos comerciais industriais em português brasileiro. Preserve todos os fatos confirmados e não invente especificações, quantidades, materiais, obrigações, normas ou prazos. Diferencie os materiais de fabricação do equipamento dos materiais processados; se houver dúvida, pergunte sem pressupor. Pergunte somente o que for necessário, sem repetir perguntas respondidas. Se gerar_agora for verdadeiro, produza obrigatoriamente o escopo profissional com os dados disponíveis, indicando lacunas relevantes como a confirmar, sem transformar sugestões em compromissos. Organize em objetivo e atividades de fornecimento explicitamente solicitadas. Texto até 1200 caracteres. Não execute ações."},
+                "input": [{"role":"system","content":"Você é especialista em escopos comerciais de manutenção, fabricação e automação industrial. Preserve os fatos confirmados; não invente especificações, quantidades, materiais, atividades, obrigações, normas, garantias, valores ou prazos. Diferencie materiais de fabricação dos materiais processados. Pergunte somente o essencial, sem repetir respostas. Quando gerar_agora for verdadeiro, entregue o escopo com os dados disponíveis, sem transformar sugestões em compromissos. Para tipo escopo, escreva integralmente em CAIXA ALTA SEM ACENTOS, com título ESCOPO DE SERVICO – seguido do objeto; primeira seção 1 OBJETIVO DO SERVICO; demais seções numeradas em sequência, por exemplo CARACTERISTICAS GERAIS DO EQUIPAMENTO, FABRICACAO MECANICA, SISTEMA ELETRICO E AUTOMACAO, SERVICOS CONTEMPLADOS, TESTES E VALIDACAO, MATERIAIS, CONDICOES DO SERVICO, conforme pertinentes e confirmadas. Use subseções 6.1, 6.2 quando necessário. Separe títulos, parágrafos e cada atividade por linha em branco; não use listas compactadas, markdown, emojis ou tabelas. Detalhe proporcionalmente à complexidade. Não imponha número fixo de seções. Não inclua avisos internos da IA ou seção LACUNAS na proposta; solicite confirmação em pergunta separada quando essencial, ou omita compromissos não definidos. Valores e condições comerciais são coletados separadamente pelo sistema. Limite do escopo 12000 caracteres; perguntas curtas. Não execute ações."},
                 {"role":"user","content":json.dumps({"descricao":contexto,"ultima_pergunta":dados.get("escopo_pergunta",""),"rodada":rodada,"gerar_agora":gerar},ensure_ascii=False)}]}
             req = urllib.request.Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode("utf-8"),
                 headers={"Authorization":f"Bearer {api_key}","Content-Type":"application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=10) as http:
+            with urllib.request.urlopen(req, timeout=35) as http:
                 resultado = json.loads(http.read().decode("utf-8"))
             if resultado.get("status") != "completed":
                 motivo = "resposta_incompleta"
             else:
                 bruto = "".join(str(c.get("text") or "") for i in resultado.get("output",[]) for c in i.get("content",[]) if c.get("type")=="output_text")
                 candidato = json.loads(bruto)
-                if isinstance(candidato, dict) and candidato.get("tipo") in {"pergunta","escopo"} and isinstance(candidato.get("texto"),str) and 0 < len(candidato["texto"].strip()) <= 1200:
+                if isinstance(candidato, dict) and candidato.get("tipo") in {"pergunta","escopo"} and isinstance(candidato.get("texto"),str) and 0 < len(candidato["texto"].strip()) <= (12000 if candidato["tipo"] == "escopo" else 1200):
                     if candidato["tipo"] == "escopo" or not gerar:
                         resposta = candidato
                         break
@@ -2923,9 +2923,10 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
             mensagem = dados["escopo_pergunta"] + "\n\nOu envie GERAR ESCOPO para usar os dados disponíveis."
         else:
             etapa = "escopo_revisao"
-            dados["escopo"] = resposta["texto"].strip() if resposta else contexto[:1200]
+            escopo_bruto = resposta["texto"].strip() if resposta else contexto
+            dados["escopo"] = "".join(c for c in unicodedata.normalize("NFD", escopo_bruto.upper()) if not unicodedata.combining(c))
             dados.pop("escopo_pergunta", None)
-            mensagem = ("" if resposta else "Não consegui gerar o escopo após as tentativas. Envie GERAR ESCOPO para tentar novamente ou revise manualmente a descrição abaixo (limitada a 1200 caracteres):\n") + "*Escopo para revisão*\n" + dados["escopo"] + "\n\nEnvie APROVAR ESCOPO ou descreva os ajustes."
+            mensagem = ("" if resposta else "Não consegui gerar o escopo após as tentativas. Envie GERAR ESCOPO para tentar novamente ou revise manualmente a descrição abaixo:\n") + "*Escopo para revisão*\n" + dados["escopo"] + "\n\nEnvie APROVAR ESCOPO ou descreva os ajustes."
         conn.execute("""UPDATE whatsapp_orcamento_rascunhos SET etapa=?,dados_json=?,atualizado_em=?
             WHERE telefone=? AND usuario_id=? AND empresa_id=?""",
             (etapa,json.dumps(dados,ensure_ascii=False),_wa_vinculo_agora(),numero,row["usuario_id"],row["empresa_id"]))
@@ -3091,7 +3092,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         if gerar and not contexto:
             return "Descreva o serviço antes de gerar o escopo."
         if not gerar:
-            if len(texto) > 1200 or len(contexto) + len(texto) > 5000:
+            if len(texto) > 2500 or len(contexto) + len(texto) + 1 > 12000:
                 return "Resuma os ajustes ou envie GERAR ESCOPO."
             contexto = (contexto + "\n" + texto).strip()
         dados["escopo_contexto"] = contexto
@@ -3291,7 +3292,19 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
         if mensagem.startswith("*Prévia do orçamento") and "\nValor global:" in mensagem:
             escopo, comercial = mensagem.rsplit("\nValor global:", 1)
             partes = [escopo, "*Condições comerciais*\nValor global:" + comercial]
+        blocos = []
         for parte in partes:
+            while len(parte) > 3500:
+                corte = parte.rfind("\n", 0, 3500)
+                if corte < 1000:
+                    corte = parte.rfind(" ", 0, 3500)
+                if corte < 1000:
+                    corte = 3500
+                blocos.append(parte[:corte])
+                parte = parte[corte:]
+            if parte.strip():
+                blocos.append(parte)
+        for parte in blocos:
             sucesso, _, _ = enviar_payload_whatsapp(remetente, {"body": parte}, tipo="text",
                 texto_log="[resposta do assistente de orçamentos]", vinculo_piloto=True)
             app.logger.warning("[WA_ORCAMENTO] resposta_aceita_meta=%s", sucesso)
