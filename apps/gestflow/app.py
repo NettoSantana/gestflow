@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 15:54:56 (America/Bahia)
-# Motivo: Implementar piloto de rascunhos de orçamento WhatsApp com coleta, validação e aprovação isoladas por empresa.
+# Último recode: 2026-12-07 16:17:00 (America/Bahia)
+# Motivo: Aceitar valores monetários com sufixo real/reais no piloto de orçamentos WhatsApp.
 
 from __future__ import annotations
 
@@ -2930,7 +2930,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         salvar("escopo")
         return "Cliente: " + dados["cliente"] + "\nDescreva o serviço e o escopo."
     if etapa == "valor":
-        valor = texto.replace("R$", "").strip()
+        valor = re.sub(r"\s+rea(?:is|l)\s*$", "", re.sub(r"^\s*R\$\s*", "", texto, flags=re.IGNORECASE), flags=re.IGNORECASE).strip()
         if not re.fullmatch(r"(?:[0-9]{1,9}|[0-9]{1,3}(?:\.[0-9]{3}){1,2})(?:,[0-9]{1,2})?", valor):
             return perguntas["valor"]
         dec = _decimal_moeda(valor.replace(".", ""))
