@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 16:44:46 (America/Bahia)
-# Motivo: Elaborar e revisar escopo por IA no piloto WhatsApp fora da transação SQLite.
+# Último recode: 2026-12-07 (America/Bahia)
+# Motivo: Revisar condições comerciais em conjunto e separar a prévia do orçamento WhatsApp.
 
 from __future__ import annotations
 
@@ -2966,7 +2966,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         return ("*Prévia do orçamento — rascunho*\nCliente: " + dados["cliente"] +
             "\nEscopo: " + dados["escopo"] + "\nValor global: R$ " + dados["valor"] +
             "\nPagamento: " + dados["pagamento"] + "\nPrazo de entrega: " + dados["prazo"] +
-            "\nValidade: " + dados["validade"] + "\n\nResponda APROVAR RASCUNHO, EDITAR ESCOPO ou CANCELAR. "
+            "\nValidade: " + dados["validade"] + "\n\nResponda APROVAR RASCUNHO, EDITAR ESCOPO, EDITAR VALOR, EDITAR PAGAMENTO, EDITAR PRAZO, EDITAR VALIDADE ou CANCELAR. "
             "A aprovação não grava nem envia um orçamento definitivo nesta versão.")
     if comando == "cancelar":
         conn.execute("DELETE FROM whatsapp_orcamento_rascunhos WHERE telefone=? AND usuario_id=? AND empresa_id=?", chave)
@@ -2989,6 +2989,10 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         "valor":"Informe o valor global em reais, por exemplo 3500,00.",
         "pagamento":"Informe a condição de pagamento.", "prazo":"Informe o prazo de entrega.",
         "validade":"Informe a validade da proposta."}
+    def avancar_comercial() -> str:
+        proxima = next((c for c in ("valor","pagamento","prazo","validade") if not dados.get(c)), "confirmacao")
+        salvar(proxima)
+        return previa() if proxima == "confirmacao" else perguntas[proxima]
     if comando == "continuar":
         if etapa == "confirmacao":
             return previa()
@@ -3015,6 +3019,37 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         dados.update(cliente_id=int(rows[0]["id"]), cliente=rows[0]["nome"])
         salvar("escopo")
         return "Cliente: " + dados["cliente"] + "\nDescreva o serviço e o escopo."
+    if etapa in {"valor","pagamento","prazo","validade","confirmacao"}:
+        campos = {"valor":"valor","pagamento":"pagamento","prazo":"prazo","entrega":"prazo","validade":"validade"}
+        edicao = re.fullmatch(r"editar\s+(valor|pagamento|prazo|entrega|validade)", comando)
+        if edicao:
+            campo = campos[edicao.group(1)]
+            dados.pop(campo, None)
+            salvar(campo)
+            return perguntas[campo]
+        partes = re.split(r"[\n;]+", texto)
+        alteracoes = {}
+        for parte in partes:
+            m = re.fullmatch(r"\s*(?:alterar\s+)?(valor|pagamento|prazo|entrega|validade)\s*:\s*(.+?)\s*", parte, flags=re.IGNORECASE)
+            if not m:
+                alteracoes = {}
+                break
+            campo = campos[m.group(1).casefold()]
+            conteudo = m.group(2)
+            if campo == "valor":
+                monetario = re.sub(r"\s+rea(?:is|l)\s*$", "", re.sub(r"^\s*R\$\s*", "", conteudo, flags=re.IGNORECASE), flags=re.IGNORECASE).strip()
+                if not re.fullmatch(r"(?:[0-9]{1,9}|[0-9]{1,3}(?:\.[0-9]{3}){1,2})(?:,[0-9]{1,2})?", monetario):
+                    return perguntas["valor"]
+                dec = _decimal_moeda(monetario.replace(".", ""))
+                if not dec.is_finite() or dec <= 0 or dec > Decimal("999999999.99"):
+                    return "Informe um valor positivo válido."
+                conteudo = _formatar_decimal_brl(dec)
+            elif len(conteudo) > 200:
+                return "Resuma a condição comercial e envie novamente."
+            alteracoes[campo] = conteudo
+        if alteracoes:
+            dados.update(alteracoes)
+            return avancar_comercial()
     if etapa == "valor":
         valor = re.sub(r"\s+rea(?:is|l)\s*$", "", re.sub(r"^\s*R\$\s*", "", texto, flags=re.IGNORECASE), flags=re.IGNORECASE).strip()
         if not re.fullmatch(r"(?:[0-9]{1,9}|[0-9]{1,3}(?:\.[0-9]{3}){1,2})(?:,[0-9]{1,2})?", valor):
@@ -3023,14 +3058,11 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         if not dec.is_finite() or dec <= 0 or dec > Decimal("999999999.99"):
             return "Informe um valor positivo válido."
         dados["valor"] = _formatar_decimal_brl(dec)
-        salvar("pagamento")
-        return perguntas["pagamento"]
+        return avancar_comercial()
     if etapa == "escopo_ia":
         return "Escopo em processamento. Envie CONTINUAR para retomar ou CANCELAR."
     if etapa == "escopo_revisao" and comando == "aprovar escopo":
-        proxima = "confirmacao" if all(dados.get(c) for c in ("valor","pagamento","prazo","validade")) else "valor"
-        salvar(proxima)
-        return previa() if proxima == "confirmacao" else perguntas[proxima]
+        return avancar_comercial()
     if etapa in {"escopo", "escopo_revisao"}:
         if comando in {"aprovar rascunho","aprovar escopo"}:
             return "Descreva o serviço antes de aprovar."
@@ -3054,15 +3086,13 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         if len(texto) > (1200 if etapa == "escopo" else 200):
             return "Resuma esta informação e envie novamente."
         dados[etapa] = texto
-        proxima = {"escopo":"valor","pagamento":"prazo","prazo":"validade","validade":"confirmacao"}[etapa]
-        salvar(proxima)
-        return previa() if proxima == "confirmacao" else perguntas[proxima]
+        return avancar_comercial()
     if etapa == "confirmacao":
         if comando == "editar escopo":
             dados["escopo_rodada"] = 0
             salvar("escopo_revisao")
             return "*Escopo atual*\n" + dados["escopo"] + "\n\nDescreva os ajustes ou envie APROVAR ESCOPO."
-        if comando != "aprovar rascunho":
+        if comando not in {"aprovar rascunho","pode aprovar","aprovo o rascunho"}:
             return previa()
         cliente = conn.execute("SELECT nome FROM clientes WHERE id=? AND empresa_id=? AND lower(trim(status))='ativo'",
             (dados["cliente_id"], eid)).fetchone()
@@ -3237,9 +3267,16 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             mensagem = _wa_orcamento_ia_resolver(remetente, mensagem.split(":",1)[1])
         if not mensagem:
             continue
-        sucesso, _, _ = enviar_payload_whatsapp(remetente, {"body": mensagem}, tipo="text",
-            texto_log="[resposta do assistente de orçamentos]", vinculo_piloto=True)
-        app.logger.warning("[WA_ORCAMENTO] resposta_aceita_meta=%s", sucesso)
+        partes = [mensagem]
+        if mensagem.startswith("*Prévia do orçamento") and "\nValor global:" in mensagem:
+            escopo, comercial = mensagem.rsplit("\nValor global:", 1)
+            partes = [escopo, "*Condições comerciais*\nValor global:" + comercial]
+        for parte in partes:
+            sucesso, _, _ = enviar_payload_whatsapp(remetente, {"body": parte}, tipo="text",
+                texto_log="[resposta do assistente de orçamentos]", vinculo_piloto=True)
+            app.logger.warning("[WA_ORCAMENTO] resposta_aceita_meta=%s", sucesso)
+            if not sucesso:
+                break
 
     for remetente in respostas_teste:
         sucesso, _, _ = enviar_whatsapp(remetente, "GestFlow recebeu seu teste. A conexão do WhatsApp está funcionando.")
