@@ -1,0 +1,127 @@
+{#
+Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\assistente_whatsapp.html
+Último recode: 2026-12-07 15:17:49 (America/Bahia)
+Motivo: Aplicar o padrão visual GestFlow à vinculação segura do WhatsApp.
+#}
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GESTFLOW - Assistente WhatsApp</title>
+    <link rel="stylesheet" href="/static/css/dashboard.css">
+    <style>
+        .wa-page .wa-grid { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:20px; align-items:start; }
+        .wa-page .wa-status { display:inline-flex; gap:8px; align-items:center; border-radius:20px; padding:7px 12px; font-size:12px; font-weight:800; background:#fff7ed; color:#9a3412; }
+        .wa-page .wa-status.active { background:#dcfce7; color:#166534; }
+        .wa-page .wa-dot { width:8px; height:8px; border-radius:50%; background:currentColor; }
+        .wa-page .wa-copy { color:#64748b; line-height:1.6; font-size:14px; margin:12px 0; }
+        .wa-page .wa-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px; }
+        .wa-page .wa-actions a { text-decoration:none; }
+        .wa-page .wa-code { border:1px solid #dbe4f0; background:#f8fafc; padding:16px; border-radius:12px; margin:20px 0; }
+        .wa-page .wa-code input { width:100%; font-family:monospace; font-weight:800; letter-spacing:.03em; font-size:15px; }
+        .wa-page .wa-input { width:100%; min-height:42px; border:1px solid #d8dee9; border-radius:10px; padding:10px 12px; color:#0f172a; background:white; box-sizing:border-box; }
+        .wa-page .wa-alert { padding:12px 14px; border:1px solid #bbf7d0; background:#f0fdf4; color:#166534; border-radius:10px; margin-bottom:16px; }
+        .wa-page .wa-alert.error { border-color:#fecaca; background:#fef2f2; color:#991b1b; }
+        .wa-page .wa-step { display:flex; gap:12px; align-items:flex-start; margin:15px 0; color:#475569; font-size:14px; line-height:1.5; }
+        .wa-page .wa-step span { display:grid; place-items:center; width:28px; height:28px; flex:0 0 28px; border-radius:50%; background:#eaf2ff; color:#1d4ed8; font-weight:800; }
+        .wa-page .wa-modules { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+        .wa-page .wa-module { padding:16px; border:1px solid #e2e8f0; border-radius:12px; background:#fff; }
+        .wa-page .wa-module small { display:block; color:#64748b; margin-top:8px; line-height:1.5; }
+        .wa-page .wa-pending { display:inline-block; margin-top:12px; font-size:12px; color:#64748b; font-weight:700; }
+        .wa-page .wa-revoke { margin-top:18px; padding-top:16px; border-top:1px solid #e2e8f0; }
+        @media(max-width:850px) { .wa-page .wa-grid,.wa-page .wa-modules { grid-template-columns:1fr; } }
+    </style>
+</head>
+<body>
+    {% include "partials/sidebar.html" %}
+    <main class="content wa-page">
+        {% set page_title = 'Assistente WhatsApp' %}
+        {% include "partials/topbar.html" %}
+        <section class="panel page-section">
+            <div class="panel-header page-header">
+                <div>
+                    <span class="page-kicker">Assistente inteligente · Piloto autorizado</span>
+                    <h3 class="page-title">Assistente WhatsApp</h3>
+                    <p class="page-subtitle">Conecte seu WhatsApp pessoal à sua conta e gerencie sua empresa com segurança.</p>
+                </div>
+                <span class="wa-status{% if vinculado %} active{% endif %}"><span class="wa-dot"></span>{{ status_vinculo }}</span>
+            </div>
+        </section>
+        {% if erro %}<div class="wa-alert error" role="alert">{{ erro }}</div>{% endif %}
+        {% if aviso %}<div class="wa-alert" role="status">{{ aviso }}</div>{% endif %}
+        {% if autorizado %}
+        <div class="wa-grid">
+            <section class="panel page-section">
+                <h3>Conexão do WhatsApp</h3>
+                <p class="wa-copy">O número oficial do GestFlow termina em <strong>9942</strong>. Informe abaixo o seu número pessoal.</p>
+                {% if vinculado %}<p class="wa-copy"><strong>Número conectado:</strong> +{{ telefone_vinculado }}</p>{% endif %}
+                <form action="{{ url_for('assistente_whatsapp_vinculo') }}" method="post">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <div class="form-group">
+                        <label for="wa-telefone">Seu WhatsApp com DDI e DDD</label>
+                        <input id="wa-telefone" class="wa-input" type="tel" name="telefone" value="{{ telefone }}" placeholder="55 + DDD + número" maxlength="24" required>
+                    </div>
+                    <div class="wa-actions">
+                        <button class="btn-dark" name="acao" value="gerar" type="submit">Gerar código</button>
+                        <a class="btn-light" href="{{ url_for('assistente_whatsapp_vinculo') }}">Atualizar status</a>
+                    </div>
+                </form>
+                {% if comando %}
+                <div class="wa-code">
+                    <label for="wa-comando"><strong>Código de vinculação</strong></label>
+                    <p class="wa-copy">Válido por 10 minutos e utilizável uma única vez.</p>
+                    <input id="wa-comando" class="wa-input" readonly value="{{ comando }}" autocomplete="off" spellcheck="false">
+                    <div class="wa-actions">
+                        <button id="wa-copiar" class="btn-dark" type="button">Copiar código</button>
+                        <a href="{{ wa_link }}" target="_blank" rel="noopener noreferrer" class="btn-primary-green">Abrir WhatsApp</a>
+                    </div>
+                    <p id="wa-copia-status" class="wa-copy" role="status" aria-live="polite"></p>
+                    {% if not wa_direto %}<p class="wa-copy">No WhatsApp, selecione o contato oficial GestFlow, final 9942.</p>{% endif %}
+                </div>
+                {% endif %}
+                <form class="wa-revoke" action="{{ url_for('assistente_whatsapp_vinculo') }}" method="post">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <button class="btn-light" name="acao" value="revogar" type="submit">Desvincular / cancelar código</button>
+                </form>
+            </section>
+            <section class="panel page-section">
+                <h3>Como vincular</h3>
+                <div class="wa-step"><span>1</span>Confira seu número pessoal e gere o código.</div>
+                <div class="wa-step"><span>2</span>Copie a mensagem ou abra o WhatsApp.</div>
+                <div class="wa-step"><span>3</span>Envie para o contato GestFlow, final 9942.</div>
+                <div class="wa-step"><span>4</span>Após a confirmação, atualize o status nesta tela.</div>
+                <p class="wa-copy">O acesso é individual, vinculado à sua empresa e pode ser revogado a qualquer momento.</p>
+            </section>
+        </div>
+        <section class="panel page-section">
+            <h3>Módulos do assistente</h3>
+            <p class="wa-copy">Os recursos abaixo serão liberados após a homologação.</p>
+            <div class="wa-modules">
+                <article class="wa-module"><strong>Orçamentos</strong><small>Criação de propostas, aprovação e PDF.</small><span class="wa-pending">Em breve</span></article>
+                <article class="wa-module"><strong>Financeiro</strong><small>Lançamentos e consultas com confirmação.</small><span class="wa-pending">Em breve</span></article>
+                <article class="wa-module"><strong>Relatórios</strong><small>Indicadores e resultados da empresa.</small><span class="wa-pending">Em breve</span></article>
+            </div>
+        </section>
+        {% endif %}
+    </main>
+    <script>
+        (function () {
+            const btn = document.getElementById('wa-copiar');
+            const campo = document.getElementById('wa-comando');
+            const aviso = document.getElementById('wa-copia-status');
+            if (!btn || !campo || !aviso) return;
+            btn.addEventListener('click', async function () {
+                try {
+                    await navigator.clipboard.writeText(campo.value);
+                    aviso.textContent = 'Código copiado.';
+                } catch (_) {
+                    campo.focus();
+                    campo.select();
+                    aviso.textContent = 'Código selecionado. Pressione Ctrl+C ou use a opção Copiar.';
+                }
+            });
+        })();
+    </script>
+</body>
+</html>
