@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\partials\sidebar.html
-Último recode: 2026-11-14 07:52:31 (America/Bahia)
-Motivo: Preservar a posição vertical do sidebar ao navegar entre páginas.
+Último recode: 2026-12-07 15:17:49 (America/Bahia)
+Motivo: Incluir o acesso ao assistente WhatsApp somente para o piloto autorizado.
 #}
 
 {% set _path = request.path if request is defined else '' %}
@@ -49,6 +49,15 @@ Motivo: Preservar a posição vertical do sidebar ao navegar entre páginas.
                     <span>Dashboard</span>
                 </a>
             </li>
+
+            {% if wa_piloto_visivel|default(false) %}
+            <li class="menu-item {% if _path.startswith('/assistente/whatsapp') %}active{% endif %}">
+                <a href="/assistente/whatsapp">
+                    <span class="menu-icon">✉</span>
+                    <span>Assistente WhatsApp</span>
+                </a>
+            </li>
+            {% endif %}
 
             {% if _cadastros_ativo %}
             <li class="menu-group {% if _path.startswith('/clientes') or _path.startswith('/fornecedores') or _path.startswith('/funcionarios') or _path.startswith('/equipamentos') or _config_grupo == 'cadastros' %}active{% endif %}">
