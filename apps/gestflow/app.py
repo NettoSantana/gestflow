@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 15:07:29 (America/Bahia)
-# Motivo: Habilitar o piloto WhatsApp em produção com autorização explícita de e-mail, telefone e ambiente.
+# Último recode: 2026-12-07 15:17:49 (America/Bahia)
+# Motivo: Padronizar a tela de vinculação WhatsApp e gerar códigos curtos com cópia segura.
 
 from __future__ import annotations
 
@@ -2707,7 +2707,7 @@ def _wa_vinculo_receber(conn: sqlite3.Connection, numero: str, texto: str) -> st
     if quantidade > 5:
         return ""
     partes = texto.strip().split()
-    if len(partes) != 2 or partes[0].upper() != "VINCULAR" or not re.fullmatch(r"[0-9a-fA-F]{32}", partes[1]):
+    if len(partes) != 2 or partes[0].upper() != "VINCULAR" or not re.fullmatch(r"(?:[0-9a-fA-F]{12}|[0-9a-fA-F]{32})", partes[1]):
         return recusado
     codigo = conn.execute("""SELECT * FROM whatsapp_vinculo_codigos
         WHERE codigo_hash=? AND telefone=? AND usado_em IS NULL AND expira_em>?""",
@@ -2734,22 +2734,8 @@ def _wa_vinculo_receber(conn: sqlite3.Connection, numero: str, texto: str) -> st
 
 @app.route("/assistente/whatsapp", methods=["GET", "POST"])
 def assistente_whatsapp_vinculo() -> Response:
-    def pagina(conteudo: str, status: int = 200) -> Response:
-        resposta = Response('<!doctype html><html lang="pt-BR"><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>GestFlow | WhatsApp</title><main style="max-width:640px;margin:32px auto;padding:20px;font:16px system-ui">'
-            '<a href="/">Voltar ao GestFlow</a><h1>Assistente WhatsApp — piloto autorizado</h1>'
-            + conteudo + '</main></html>', status=status, mimetype="text/html")
-        resposta.headers["Cache-Control"] = "no-store"
-        resposta.headers["Referrer-Policy"] = "no-referrer"
-        resposta.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-        return resposta
-
-    if not _wa_vinculo_habilitado():
-        return pagina("<p>Vinculação indisponível neste ambiente.</p>", 503)
-    valida, _ = revalidar_sessao_usuario()
-    if not valida:
-        return pagina("<p>Acesso negado.</p>", 403)
+    if not revalidar_sessao_usuario()[0]:
+        return Response("Acesso negado.", status=403)
     usuario = int(session.get("usuario_id") or 0)
     empresa = int(session.get("empresa_id") or 0)
     versao = int(session.get("usuario_sessao_versao") or 1)
@@ -2757,49 +2743,68 @@ def assistente_whatsapp_vinculo() -> Response:
     if not csrf:
         csrf = secrets.token_urlsafe(32)
         session["wa_vinculo_csrf"] = csrf
-    aviso = ""
-    with conectar_db() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        _wa_vinculo_tabelas(conn)
-        if not _wa_vinculo_identidade(conn, usuario, empresa, versao):
-            return pagina("<p>Acesso negado.</p>", 403)
-        if request.method == "POST":
-            if not hmac.compare_digest(str(csrf).encode("utf-8"), str(request.form.get("csrf") or "").encode("utf-8")):
-                return pagina("<p>Solicitação inválida.</p>", 403)
-            agora = _wa_vinculo_agora()
-            acao = request.form.get("acao")
-            if acao == "revogar":
-                conn.execute("UPDATE whatsapp_vinculos SET revogado_em=? WHERE usuario_id=? AND empresa_id=? AND revogado_em IS NULL", (agora, usuario, empresa))
-                conn.execute("DELETE FROM whatsapp_vinculo_codigos WHERE usuario_id=? AND empresa_id=?", (usuario, empresa))
-                aviso = "<p>Vinculação e códigos pendentes revogados.</p>"
-            elif acao == "gerar":
-                numero, _ = _normalizar_destinatario_whatsapp(request.form.get("telefone"))
-                if not _wa_vinculo_piloto(numero):
-                    return pagina("<p>Número indisponível para o piloto.</p>", 403)
-                anterior = conn.execute("SELECT criado_em FROM whatsapp_vinculo_codigos WHERE usuario_id=?", (usuario,)).fetchone()
-                if anterior and agora - anterior[0] < 60:
-                    return pagina("<p>Aguarde um minuto antes de gerar outro código.</p>", 429)
-                codigo = secrets.token_hex(16)
-                conn.execute("""INSERT INTO whatsapp_vinculo_codigos
-                    (usuario_id,empresa_id,telefone,sessao_versao,codigo_hash,criado_em,expira_em,usado_em)
-                    VALUES (?,?,?,?,?,?,?,NULL) ON CONFLICT(usuario_id) DO UPDATE SET
-                    empresa_id=excluded.empresa_id,telefone=excluded.telefone,sessao_versao=excluded.sessao_versao,
-                    codigo_hash=excluded.codigo_hash,criado_em=excluded.criado_em,expira_em=excluded.expira_em,usado_em=NULL""",
-                    (usuario, empresa, numero, versao, _wa_vinculo_hash(codigo), agora, agora+600))
-                aviso = "<p>Envie ao WhatsApp oficial final 9942, pelo número informado, em até 10 minutos:</p><p><strong>VINCULAR " + codigo + "</strong></p>"
+    aviso, erro, codigo, telefone = "", "", "", ""
+    vinculo = None
+    http_status = 200
+    autorizado = False
+    if not _wa_vinculo_habilitado():
+        erro, http_status = "Vinculação indisponível neste ambiente.", 503
+    else:
+        with conectar_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not _wa_vinculo_identidade(conn, usuario, empresa, versao):
+                erro, http_status = "Acesso negado ao piloto.", 403
             else:
-                return pagina("<p>Operação inválida.</p>", 400)
-        vinculo = conn.execute("""SELECT telefone,sessao_versao FROM whatsapp_vinculos
-            WHERE usuario_id=? AND empresa_id=? AND revogado_em IS NULL""", (usuario, empresa)).fetchone()
-    status = "Não vinculado"
-    if vinculo:
-        status = "Vinculado: " + html.escape(vinculo["telefone"]) if vinculo["sessao_versao"] == versao else "Vínculo requer nova autorização"
-    campo = '<input type="hidden" name="csrf" value="' + html.escape(str(csrf), quote=True) + '">'
-    return pagina(aviso + '<p>Status: ' + status + '</p><form method="post">' + campo +
-        '<label>Seu WhatsApp com DDI e DDD <input name="telefone" type="tel" required></label>'
-        '<button name="acao" value="gerar">Gerar código</button></form><form method="post">' +
-        campo + '<button name="acao" value="revogar">Desvincular</button></form>'
-        '<p>Orçamentos, Financeiro e Relatórios ainda não habilitados.</p>')
+                autorizado = True
+                _wa_vinculo_tabelas(conn)
+                numeros = [n.strip() for n in _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_REMETENTES").split(",") if _wa_vinculo_piloto(n.strip())]
+                telefone = numeros[0] if len(numeros) == 1 else ""
+                if request.method == "POST":
+                    if not hmac.compare_digest(str(csrf).encode("utf-8"), str(request.form.get("csrf") or "").encode("utf-8")):
+                        erro, http_status = "Solicitação inválida. Atualize a página.", 403
+                    else:
+                        agora = _wa_vinculo_agora()
+                        acao = request.form.get("acao")
+                        if acao == "revogar":
+                            conn.execute("UPDATE whatsapp_vinculos SET revogado_em=? WHERE usuario_id=? AND empresa_id=? AND revogado_em IS NULL", (agora, usuario, empresa))
+                            conn.execute("DELETE FROM whatsapp_vinculo_codigos WHERE usuario_id=? AND empresa_id=?", (usuario, empresa))
+                            aviso = "Vinculação e códigos pendentes revogados."
+                        elif acao == "gerar":
+                            numero, _ = _normalizar_destinatario_whatsapp(request.form.get("telefone"))
+                            if not _wa_vinculo_piloto(numero):
+                                erro, http_status = "Número indisponível para o piloto. Confira seu WhatsApp pessoal.", 403
+                            else:
+                                telefone = numero
+                                anterior = conn.execute("SELECT criado_em FROM whatsapp_vinculo_codigos WHERE usuario_id=?", (usuario,)).fetchone()
+                                if anterior and agora - anterior[0] < 60:
+                                    erro, http_status = "Aguarde um minuto antes de gerar outro código.", 429
+                                else:
+                                    codigo = secrets.token_hex(6)
+                                    conn.execute("""INSERT INTO whatsapp_vinculo_codigos
+                                        (usuario_id,empresa_id,telefone,sessao_versao,codigo_hash,criado_em,expira_em,usado_em)
+                                        VALUES (?,?,?,?,?,?,?,NULL) ON CONFLICT(usuario_id) DO UPDATE SET
+                                        empresa_id=excluded.empresa_id,telefone=excluded.telefone,sessao_versao=excluded.sessao_versao,
+                                        codigo_hash=excluded.codigo_hash,criado_em=excluded.criado_em,expira_em=excluded.expira_em,usado_em=NULL""",
+                                        (usuario, empresa, numero, versao, _wa_vinculo_hash(codigo), agora, agora+600))
+                                    aviso = "Código gerado. Envie a mensagem pelo seu WhatsApp pessoal."
+                        else:
+                            erro, http_status = "Operação inválida.", 400
+                vinculo = conn.execute("""SELECT telefone,sessao_versao FROM whatsapp_vinculos
+                    WHERE usuario_id=? AND empresa_id=? AND revogado_em IS NULL""", (usuario, empresa)).fetchone()
+    vinculado = bool(vinculo and vinculo["sessao_versao"] == versao and _wa_vinculo_piloto(vinculo["telefone"]))
+    status_vinculo = "Vinculado" if vinculado else ("Requer nova autorização" if vinculo else "Não vinculado")
+    comando = ("VINCULAR " + codigo.upper()) if codigo else ""
+    oficial, _ = _normalizar_destinatario_whatsapp(_variavel_ambiente_whatsapp("WHATSAPP_DISPLAY_PHONE_NUMBER"))
+    oficial = oficial if oficial.endswith("9942") else ""
+    wa_link = ("https://wa.me/" + oficial + "?text=" + urllib.parse.quote(comando, safe="")) if comando else ""
+    resposta = Response(render_template("assistente_whatsapp.html", autorizado=autorizado, csrf=csrf,
+        aviso=aviso, erro=erro, telefone=telefone, vinculado=vinculado, status_vinculo=status_vinculo,
+        telefone_vinculado=vinculo["telefone"] if vinculado else "", comando=comando,
+        wa_link=wa_link, wa_direto=bool(oficial)), status=http_status, mimetype="text/html")
+    resposta.headers["Cache-Control"] = "no-store"
+    resposta.headers["Referrer-Policy"] = "no-referrer"
+    resposta.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    return resposta
 
 
 def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> tuple[int, int]:
@@ -4385,6 +4390,8 @@ def injetar_usuario_logado() -> dict[str, Any]:
     contexto_notificacoes = montar_contexto_notificacoes_topbar()
     return {
         "usuario_logado": usuario_logado(),
+        "wa_piloto_visivel": bool(session.get("usuario_id") and _wa_vinculo_habilitado()
+            and (not _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_EMAIL") or str(session.get("usuario_email") or "").lower() == _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_EMAIL").lower())),
         "notificacoes": contexto_notificacoes["notificacoes_nao_lidas"],
         "notificacoes_nao_lidas": contexto_notificacoes["notificacoes_nao_lidas"],
         "notificacoes_topbar": contexto_notificacoes["notificacoes_topbar"],
