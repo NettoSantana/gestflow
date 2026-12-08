@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 (America/Bahia)
-# Motivo: Unificar PDF A4 do painel e WhatsApp com Chromium e preservar os recursos locais.
+# Último recode: 2026-12-08 (America/Bahia)
+# Motivo: Excluir definitivamente orçamento pelo botão X, mantendo cancelamento separado.
 
 from __future__ import annotations
 
@@ -15121,8 +15121,6 @@ def atualizar_status_orcamento_db(
 
 def excluir_orcamento_db(orcamento_id: int) -> None:
     empresa_id = empresa_logada_id()
-    if aplicar_exclusao_logica_configurada("orcamentos", orcamento_id, "cancelado"):
-        return
 
     with conectar_db() as conn:
         for tabela in (
