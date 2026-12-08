@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-08 (America/Bahia)
-# Motivo: Assistente financeiro WhatsApp por texto, aprovação, vínculo de atividade e histórico transacional.
+# Último recode: 2026-12-08 06:50:00 (America/Bahia)
+# Motivo: Menu principal WhatsApp integrado e correção das quebras de linha do orçamento.
 
 from __future__ import annotations
 
@@ -2957,15 +2957,15 @@ def _wa_orcamento_confirmar_pos_commit(remetente: str, orcamento_id: int) -> str
         except (sqlite3.Error, ValueError, TypeError) as exc:
             app.logger.warning("[WA_ORCAMENTO] atividade_financeira_pendente id=%s tipo=%s", orcamento_id, type(exc).__name__)
         resumo = (
-            "*ORCAMENTO CRIADO COM SUCESSO*\\n"
+            "*ORÇAMENTO CRIADO COM SUCESSO*\n"
             "Número: " + str(orcamento["numero"]) +
-            "\\nCliente: " + str(orcamento["cliente"]) +
-            "\\nValor global: R$ " + str(orcamento["valor_total"]) +
-            "\\nPagamento: " + str(dados["pagamento"]) +
-            "\\nPrazo de entrega: " + str(dados["prazo"]) +
-            "\\nValidade: " + str(dados["validade"]) +
-            "\\n\\nO PDF oficial será enviado ao seu WhatsApp, se autorizado."
-            "\\nPara encaminhar ao cliente, responda ENVIAR CLIENTE."
+            "\nCliente: " + str(orcamento["cliente"]) +
+            "\nValor global: R$ " + str(orcamento["valor_total"]) +
+            "\nPagamento: " + str(dados["pagamento"]) +
+            "\nPrazo de entrega: " + str(dados["prazo"]) +
+            "\nValidade: " + str(dados["validade"]) +
+            "\n\nO PDF oficial será enviado ao seu WhatsApp, se autorizado."
+            "\nPara encaminhar ao cliente, responda ENVIAR CLIENTE."
         )
         return resumo
 
@@ -3075,6 +3075,44 @@ def _wa_financeiro_receber(conn: sqlite3.Connection, remetente: str, texto: str,
     etapa, dados = "inicio", {}
     if row and (agora-row["atualizado_em"] < 86400 or row["etapa"] == "criado"):
         etapa, dados = row["etapa"], json.loads(row["dados_json"])
+    # O menu principal não consome respostas numéricas de rascunhos em andamento.
+    conn.execute("""CREATE TABLE IF NOT EXISTS whatsapp_menu_principal (
+        telefone TEXT NOT NULL, usuario_id INTEGER NOT NULL, empresa_id INTEGER NOT NULL,
+        sessao_versao INTEGER NOT NULL, vinculado_em INTEGER NOT NULL, expira_em INTEGER NOT NULL,
+        PRIMARY KEY(telefone,usuario_id,empresa_id))""")
+    comercial = None
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='whatsapp_orcamento_rascunhos'").fetchone():
+        comercial = conn.execute("""SELECT etapa,atualizado_em FROM whatsapp_orcamento_rascunhos
+            WHERE telefone=? AND usuario_id=? AND empresa_id=? AND sessao_versao=? AND vinculado_em=?""",
+            (*chave,v["sessao_versao"],v["vinculado_em"])).fetchone()
+    financeiro_pendente = etapa not in {"inicio","criado"}
+    comercial_pendente = bool(comercial and comercial["etapa"] not in {"inicio","criado","aprovado"}
+        and (agora-comercial["atualizado_em"]<86400 or comercial["etapa"]=="cliente_envio"))
+    menu_ativo = conn.execute("""SELECT 1 FROM whatsapp_menu_principal WHERE telefone=? AND usuario_id=?
+        AND empresa_id=? AND sessao_versao=? AND vinculado_em=? AND expira_em>?""",
+        (*chave,v["sessao_versao"],v["vinculado_em"],agora)).fetchone()
+    if tipo=="text" and comando in {"oi","olá","ola","menu","ajuda"}:
+        if financeiro_pendente:
+            return "*GESTFLOW — Assistente inteligente*\nExiste um lançamento financeiro em andamento.\n\nCONTINUAR FINANCEIRO — retomar\nCANCELAR FINANCEIRO — descartar\nDepois, envie MENU para escolher outro módulo."
+        if comercial_pendente:
+            return "*GESTFLOW — Assistente inteligente*\nExiste uma operação de orçamento em andamento.\n\nCONTINUAR — retomar\nCANCELAR — descartar rascunho\nDepois, envie MENU para escolher outro módulo."
+        conn.execute("""INSERT INTO whatsapp_menu_principal (telefone,usuario_id,empresa_id,sessao_versao,vinculado_em,expira_em)
+            VALUES (?,?,?,?,?,?) ON CONFLICT(telefone,usuario_id,empresa_id) DO UPDATE SET
+            sessao_versao=excluded.sessao_versao,vinculado_em=excluded.vinculado_em,expira_em=excluded.expira_em""",
+            (*chave,v["sessao_versao"],v["vinculado_em"],agora+600))
+        return ("*GESTFLOW — Assistente inteligente*\nComo posso ajudar?\n\n"
+            "1 — Orçamentos\n2 — Financeiro\n3 — Ordens de serviço (em breve)\n4 — Relatórios gerenciais (em breve)\n\n"
+            "Digite o número da opção desejada.\nOu envie NOVO ORÇAMENTO ou FINANCEIRO.")
+    if tipo=="text" and menu_ativo and not financeiro_pendente and not comercial_pendente:
+        if comando in {"3","4"}:
+            return "Este módulo estará disponível em breve. Escolha 1 — Orçamentos ou 2 — Financeiro."
+        conn.execute("DELETE FROM whatsapp_menu_principal WHERE telefone=? AND usuario_id=? AND empresa_id=?",chave)
+        if comando=="1":
+            return _wa_orcamento_receber(conn,remetente,"novo orçamento","text")
+        if comando=="2":
+            comando, texto, iniciar = "financeiro", "financeiro", True
+    if comercial_pendente and (iniciar or natural):
+        return "Há uma operação de orçamento pendente. Envie CONTINUAR ou CANCELAR antes de iniciar o financeiro."
     if comando in {"novo orçamento", "novo orcamento", "orçamento", "orcamento", "reenviar pdf", "enviar cliente", "confirmar envio", "cancelar envio", "aprovar rascunho", "confirmar criacao", "confirmar criação"}:
         if etapa not in {"inicio", "criado"}:
             return "Há um lançamento financeiro pendente. Envie CANCELAR FINANCEIRO antes de mudar de módulo."
@@ -3092,7 +3130,7 @@ def _wa_financeiro_receber(conn: sqlite3.Connection, remetente: str, texto: str,
         return "Envie uma resposta de até 500 caracteres."
     hoje = datetime.now(ZoneInfo(normalizar_timezone_empresa(v["timezone"]))).date()
     perguntas = {
-        "tipo": "Escolha: 1 Despesa paga; 2 Recebimento recebido; 3 Conta a pagar; 4 Conta a receber.",
+        "tipo": "*FINANCEIRO*\nEscolha o tipo de lançamento:\n\n1 — Despesa paga\n2 — Recebimento realizado\n3 — Conta a pagar\n4 — Conta a receber",
         "descricao": "Descreva o lançamento.",
         "valor": "Informe o valor em reais (ex.: 350,00).",
         "pessoa": "Informe o fornecedor ou cliente, ou SEM PESSOA.",
