@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
 # Último recode: 2026-12-08 (America/Bahia)
-# Motivo: Excluir definitivamente orçamento pelo botão X, mantendo cancelamento separado.
+# Motivo: Assistente financeiro WhatsApp por texto, aprovação, vínculo de atividade e histórico transacional.
 
 from __future__ import annotations
 
@@ -3046,6 +3046,203 @@ def _wa_orcamento_pdf_pos_commit(remetente: str, orcamento_id: int, *, cliente: 
         return False, "Não foi possível gerar ou enviar o PDF. O orçamento permanece gravado. Envie REENVIAR PDF."
 
 
+def _wa_financeiro_receber(conn: sqlite3.Connection, remetente: str, texto: str, tipo: str) -> str | None:
+    """None encaminha a mensagem ao fluxo comercial existente."""
+    comando = texto.strip().casefold()
+    iniciar = comando in {"financeiro", "novo financeiro", "nova despesa", "novo recebimento", "nova conta a pagar", "nova conta a receber"}
+    natural = re.match(r"^(paguei|recebi|gastei)\s+(.+)$", texto.strip(), re.I)
+    comandos = {"aprovar financeiro", "cancelar financeiro", "continuar financeiro"}
+    numero = _wa_vinculo_numero_autorizado(remetente)
+    if not numero or not _wa_vinculo_habilitado():
+        return None
+    _wa_vinculo_tabelas(conn)
+    v = conn.execute("""SELECT v.*, u.nome AS usuario_nome, u.perfil, u.permissoes_json, e.modulos_ativos, e.timezone
+        FROM whatsapp_vinculos v JOIN usuarios u ON u.id=v.usuario_id AND u.empresa_id=v.empresa_id
+        JOIN empresas e ON e.id=v.empresa_id WHERE v.telefone=? AND v.revogado_em IS NULL""", (numero,)).fetchone()
+    if not v or not _wa_vinculo_identidade(conn, v["usuario_id"], v["empresa_id"], v["sessao_versao"]):
+        return None
+    uid, eid = int(v["usuario_id"]), int(v["empresa_id"])
+    chave = (numero, uid, eid)
+    conn.execute("""CREATE TABLE IF NOT EXISTS whatsapp_financeiro_rascunhos (
+        telefone TEXT NOT NULL, usuario_id INTEGER NOT NULL, empresa_id INTEGER NOT NULL,
+        sessao_versao INTEGER NOT NULL, vinculado_em INTEGER NOT NULL, etapa TEXT NOT NULL,
+        dados_json TEXT NOT NULL, atualizado_em INTEGER NOT NULL,
+        PRIMARY KEY(telefone,usuario_id,empresa_id))""")
+    agora = _wa_vinculo_agora()
+    row = conn.execute("""SELECT * FROM whatsapp_financeiro_rascunhos WHERE telefone=? AND usuario_id=?
+        AND empresa_id=? AND sessao_versao=? AND vinculado_em=?""",
+        (*chave, v["sessao_versao"], v["vinculado_em"])).fetchone()
+    etapa, dados = "inicio", {}
+    if row and (agora-row["atualizado_em"] < 86400 or row["etapa"] == "criado"):
+        etapa, dados = row["etapa"], json.loads(row["dados_json"])
+    if comando in {"novo orçamento", "novo orcamento", "orçamento", "orcamento", "reenviar pdf", "enviar cliente", "confirmar envio", "cancelar envio", "aprovar rascunho", "confirmar criacao", "confirmar criação"}:
+        if etapa not in {"inicio", "criado"}:
+            return "Há um lançamento financeiro pendente. Envie CANCELAR FINANCEIRO antes de mudar de módulo."
+        return None
+    if not iniciar and not natural and comando not in comandos and etapa in {"inicio", "criado"}:
+        return None
+    if not normalizar_modulos_empresa(v["modulos_ativos"]).get("financeiro", False) or not all(
+        usuario_tem_permissao("financeiro", acao, dict(v)) for acao in ("visualizar", "criar")
+    ):
+        return "Seu usuário não tem acesso para criar lançamentos financeiros."
+    if tipo != "text":
+        return "O financeiro aceita texto nesta etapa. Áudio e comprovantes ainda não estão habilitados."
+    texto = texto.strip()
+    if not texto or len(texto) > 500:
+        return "Envie uma resposta de até 500 caracteres."
+    hoje = datetime.now(ZoneInfo(normalizar_timezone_empresa(v["timezone"]))).date()
+    perguntas = {
+        "tipo": "Escolha: 1 Despesa paga; 2 Recebimento recebido; 3 Conta a pagar; 4 Conta a receber.",
+        "descricao": "Descreva o lançamento.",
+        "valor": "Informe o valor em reais (ex.: 350,00).",
+        "pessoa": "Informe o fornecedor ou cliente, ou SEM PESSOA.",
+        "categoria": "Informe a categoria: Material, Fornecedor, Funcionário, Aluguel, Energia, Internet, Imposto, Transporte, Manutenção ou Outros.",
+        "atividade": "Informe o código ou nome do serviço/atividade financeira. Envie SEM ATIVIDADE se não houver vínculo.",
+        "data": "Informe a data do pagamento/recebimento ou vencimento (DD/MM/AAAA), ou HOJE.",
+        "forma": "Informe a forma de pagamento (Pix, dinheiro, cartão, boleto etc.), ou NÃO DEFINIDA.",
+        "documento": "Informe o número do documento/comprovante ou SEM DOCUMENTO.",
+    }
+    def salvar(nova):
+        conn.execute("""INSERT INTO whatsapp_financeiro_rascunhos
+            (telefone,usuario_id,empresa_id,sessao_versao,vinculado_em,etapa,dados_json,atualizado_em)
+            VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(telefone,usuario_id,empresa_id) DO UPDATE SET
+            sessao_versao=excluded.sessao_versao,vinculado_em=excluded.vinculado_em,
+            etapa=excluded.etapa,dados_json=excluded.dados_json,atualizado_em=excluded.atualizado_em""",
+            (*chave,v["sessao_versao"],v["vinculado_em"],nova,json.dumps(dados,ensure_ascii=False),agora))
+    def previa():
+        return ("*Prévia financeira*\n" + ("Despesa" if dados["tipo"]=="pagar" else "Recebimento")
+            + (" — liquidado" if dados["status"]=="pago" else " — em aberto")
+            + "\nDescrição: "+dados["descricao"]+"\nValor: R$ "+dados["valor"]
+            + "\nPessoa: "+(dados["pessoa"] or "-")+"\nCategoria: "+dados["categoria"]
+            + "\nAtividade: "+dados["atividade_nome"]+"\nData: "+formatar_data_br(dados["data"])
+            + "\nForma: "+(dados["forma"] or "-")+"\nDocumento: "+(dados["documento"] or "-")
+            + "\n\nEnvie APROVAR FINANCEIRO para gravar ou CANCELAR FINANCEIRO para descartar.")
+    def avancar(nova):
+        salvar(nova)
+        return previa() if nova=="confirmacao" else perguntas[nova]
+    if comando == "cancelar financeiro":
+        if etapa=="criado":
+            return "O lançamento já foi gravado. Use o painel financeiro para cancelar ou editar."
+        conn.execute("DELETE FROM whatsapp_financeiro_rascunhos WHERE telefone=? AND usuario_id=? AND empresa_id=?",chave)
+        return "Rascunho financeiro descartado."
+    if comando == "continuar financeiro":
+        if etapa=="criado":
+            return f"Lançamento #{dados['titulo_id']} já registrado."
+        return previa() if etapa=="confirmacao" else perguntas.get(etapa,"Envie FINANCEIRO para iniciar.")
+    if comando == "aprovar financeiro":
+        if etapa=="criado":
+            return f"Lançamento #{dados['titulo_id']} já registrado. Nenhuma duplicidade criada."
+        if etapa!="confirmacao":
+            return "Complete o rascunho antes de aprovar."
+        atividade_id = dados.get("atividade_id")
+        centro = None
+        if atividade_id:
+            atividade = conn.execute("SELECT id,nome,centro_custo_id FROM atividades_financeiras WHERE id=? AND empresa_id=? AND status='ativo'",(atividade_id,eid)).fetchone()
+            if not atividade or atividade["nome"]!=dados["atividade_nome"]:
+                return "A atividade foi alterada ou desativada. Cancele o rascunho e selecione novamente."
+            centro = atividade["centro_custo_id"]
+        pagamento = dados["data"] if dados["status"]=="pago" else ""
+        # Mesma tabela oficial e mesma transação do evento recebido.
+        iguais = conn.execute("""SELECT id FROM financeiro_titulos WHERE empresa_id=? AND tipo=?
+            AND descricao=? AND pessoa=? AND valor=? AND data_vencimento=? AND status=?
+            AND COALESCE(atividade_financeira_id,0)=? AND COALESCE(documento,'')=? LIMIT 1""",
+            (eid,dados["tipo"],dados["descricao"],dados["pessoa"],dados["valor"],dados["data"],dados["status"],atividade_id or 0,dados["documento"])).fetchone()
+        if iguais:
+            return f"Possível duplicidade: título #{iguais['id']} já existe. Confira no painel; nada foi gravado."
+        titulo = dict(tipo=dados["tipo"],descricao=dados["descricao"],pessoa=dados["pessoa"],categoria=dados["categoria"],
+            origem="manual",origem_id=None,documento=dados["documento"],data_emissao=hoje.isoformat(),
+            data_vencimento=dados["data"],data_pagamento=pagamento,valor=dados["valor"],forma_pagamento=dados["forma"],
+            status=dados["status"],observacoes="Lançado pelo assistente WhatsApp.")
+        cursor = conn.execute("""INSERT INTO financeiro_titulos
+            (empresa_id,tipo,descricao,pessoa,categoria,centro_custo_id,atividade_financeira_id,origem,origem_id,
+            documento,data_emissao,data_vencimento,data_pagamento,valor,forma_pagamento,status,observacoes)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (eid,titulo["tipo"],titulo["descricao"],titulo["pessoa"],titulo["categoria"],centro,atividade_id,
+             titulo["origem"],None,titulo["documento"],titulo["data_emissao"],titulo["data_vencimento"],pagamento,
+             titulo["valor"],titulo["forma_pagamento"],titulo["status"],titulo["observacoes"]))
+        tid=int(cursor.lastrowid)
+        conn.execute("""INSERT INTO financeiro_titulo_historico
+            (empresa_id,titulo_id,acao,descricao,dados_anteriores_json,dados_novos_json,responsavel,criado_em)
+            VALUES (?,?,?,?,?,?,?,?)""",
+            (eid,tid,"criado","Título financeiro criado via WhatsApp.","{}",json.dumps(titulo,ensure_ascii=False),
+             str(v["usuario_nome"]),datetime.now(ZoneInfo(normalizar_timezone_empresa(v["timezone"]))).isoformat(timespec="seconds")))
+        dados["titulo_id"]=tid
+        salvar("criado")
+        return f"Lançamento #{tid} registrado com sucesso no financeiro. R$ {dados['valor']}."
+    if iniciar or natural:
+        if etapa not in {"inicio","criado"}:
+            return "Há um lançamento pendente. Envie CONTINUAR FINANCEIRO ou CANCELAR FINANCEIRO."
+        dados={}
+        if natural:
+            dados.update(tipo="receber" if natural[1].casefold()=="recebi" else "pagar",status="pago",descricao=natural[2])
+            return avancar("valor")
+        opcoes={"nova despesa":("pagar","pago"),"novo recebimento":("receber","pago"),
+                "nova conta a pagar":("pagar","aberto"),"nova conta a receber":("receber","aberto")}
+        if comando in opcoes:
+            dados["tipo"],dados["status"]=opcoes[comando]
+            return avancar("descricao")
+        return avancar("tipo")
+    if etapa=="tipo":
+        opcoes={"1":("pagar","pago"),"2":("receber","pago"),"3":("pagar","aberto"),"4":("receber","aberto")}
+        if comando not in opcoes:
+            return perguntas[etapa]
+        dados["tipo"],dados["status"]=opcoes[comando]
+        return avancar("descricao")
+    if etapa=="descricao":
+        dados["descricao"]=texto
+        return avancar("valor")
+    if etapa=="valor":
+        valor_texto=re.sub(r"\s+","",texto.replace("R$",""))
+        if not re.fullmatch(r"(?:\d{1,12}|\d{1,3}(?:\.\d{3}){1,3})(?:,\d{1,2})?",valor_texto):
+            return perguntas[etapa]
+        valor=Decimal(valor_texto.replace(".","").replace(",","."))
+        if valor<=0:
+            return "O valor deve ser positivo."
+        dados["valor"]=_formatar_decimal_brl(valor)
+        return avancar("pessoa")
+    if etapa=="pessoa":
+        dados["pessoa"]="" if comando=="sem pessoa" else texto
+        return avancar("categoria")
+    if etapa=="categoria":
+        categorias={x.casefold():x for x in ("Material","Fornecedor","Funcionário","Aluguel","Energia","Internet","Imposto","Transporte","Manutenção","Outros")}
+        if comando not in categorias:
+            return perguntas[etapa]
+        dados["categoria"]=categorias[comando]
+        return avancar("atividade")
+    if etapa=="atividade":
+        if comando=="sem atividade":
+            dados.update(atividade_id=None,atividade_nome="Sem atividade")
+            return avancar("data")
+        busca=texto.casefold()
+        rows=conn.execute("SELECT id,codigo,nome,cliente FROM atividades_financeiras WHERE empresa_id=? AND status='ativo' ORDER BY id DESC",(eid,)).fetchall()
+        exatos=[x for x in rows if busca in {str(x["id"]),str(x["codigo"] or "").casefold(),str(x["nome"] or "").casefold()}]
+        candidatos=exatos or [x for x in rows if busca in (str(x["nome"] or "")+" "+str(x["cliente"] or "")).casefold()]
+        if len(candidatos)!=1:
+            return ("Selecione pelo ID da atividade:\n"+"\n".join(f"{x['id']} — {x['nome']}" for x in candidatos[:10])) if candidatos else "Atividade não encontrada. Informe outro nome/código ou SEM ATIVIDADE."
+        dados.update(atividade_id=int(candidatos[0]["id"]),atividade_nome=candidatos[0]["nome"])
+        return avancar("data")
+    if etapa=="data":
+        try:
+            dia=hoje if comando=="hoje" else datetime.strptime(texto,"%d/%m/%Y").date()
+        except ValueError:
+            return perguntas[etapa]
+        if dados["status"]=="pago" and dia>hoje:
+            return "A data de um pagamento já realizado não pode ser futura."
+        dados["data"]=dia.isoformat()
+        return avancar("forma")
+    if etapa=="forma":
+        dados["forma"]="" if comando in {"não definida","nao definida"} else texto
+        if dados["status"]=="pago" and not dados["forma"]:
+            return "Informe a forma de pagamento utilizada."
+        return avancar("documento")
+    if etapa=="documento":
+        dados["documento"]="" if comando=="sem documento" else texto
+        return avancar("confirmacao")
+    if etapa=="confirmacao":
+        return previa()
+    return perguntas.get(etapa,"Envie FINANCEIRO para iniciar.")
+
+
 def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, tipo: str) -> str:
     numero = _wa_vinculo_numero_autorizado(remetente)
     if not numero or not _wa_vinculo_habilitado():
@@ -3466,7 +3663,9 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
                     if resposta_vinculo:
                         respostas_vinculo.append((remetente, resposta_vinculo))
                 if eh_piloto_orcamento:
-                    resposta_orcamento = _wa_orcamento_receber(conn, remetente, texto_vinculo, str(evento.get("message_type") or ""))
+                    resposta_orcamento = _wa_financeiro_receber(conn, remetente, texto_vinculo, str(evento.get("message_type") or ""))
+                    if resposta_orcamento is None:
+                        resposta_orcamento = _wa_orcamento_receber(conn, remetente, texto_vinculo, str(evento.get("message_type") or ""))
                     if resposta_orcamento:
                         respostas_orcamento.append((remetente, resposta_orcamento))
                 if (
