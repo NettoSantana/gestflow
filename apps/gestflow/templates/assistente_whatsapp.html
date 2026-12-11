@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\assistente_whatsapp.html
-Último recode: 2026-12-07 15:17:49 (America/Bahia)
-Motivo: Aplicar o padrão visual GestFlow à vinculação segura do WhatsApp.
+Último recode: 2026-12-11 09:16:56 (America/Bahia)
+Motivo: Atualizar a vinculação ao número oficial para empresas com o módulo ativo.
 #}
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -41,7 +41,7 @@ Motivo: Aplicar o padrão visual GestFlow à vinculação segura do WhatsApp.
         <section class="panel page-section">
             <div class="panel-header page-header">
                 <div>
-                    <span class="page-kicker">Assistente inteligente · Piloto autorizado</span>
+                    <span class="page-kicker">Assistente inteligente</span>
                     <h3 class="page-title">Assistente WhatsApp</h3>
                     <p class="page-subtitle">Conecte seu WhatsApp pessoal à sua conta e gerencie sua empresa com segurança.</p>
                 </div>
@@ -74,7 +74,7 @@ Motivo: Aplicar o padrão visual GestFlow à vinculação segura do WhatsApp.
                     <input id="wa-comando" class="wa-input" readonly value="{{ comando }}" autocomplete="off" spellcheck="false">
                     <div class="wa-actions">
                         <button id="wa-copiar" class="btn-dark" type="button">Copiar código</button>
-                        <a href="{{ wa_link }}" target="_blank" rel="noopener noreferrer" class="btn-primary-green">Abrir WhatsApp</a>
+                        {% if wa_direto %}<a href="{{ wa_link }}" target="_blank" rel="noopener noreferrer" class="btn-primary-green">Abrir WhatsApp</a>{% endif %}
                     </div>
                     <p id="wa-copia-status" class="wa-copy" role="status" aria-live="polite"></p>
                     {% if not wa_direto %}<p class="wa-copy">No WhatsApp, selecione o contato oficial GestFlow, final 9942.</p>{% endif %}
@@ -90,16 +90,16 @@ Motivo: Aplicar o padrão visual GestFlow à vinculação segura do WhatsApp.
                 <div class="wa-step"><span>1</span>Confira seu número pessoal e gere o código.</div>
                 <div class="wa-step"><span>2</span>Copie a mensagem ou abra o WhatsApp.</div>
                 <div class="wa-step"><span>3</span>Envie para o contato GestFlow, final 9942.</div>
-                <div class="wa-step"><span>4</span>Após a confirmação, atualize o status nesta tela.</div>
+                <div class="wa-step"><span>4</span>Após a confirmação, envie MENU no WhatsApp e atualize o status nesta tela.</div>
                 <p class="wa-copy">O acesso é individual, vinculado à sua empresa e pode ser revogado a qualquer momento.</p>
             </section>
         </div>
         <section class="panel page-section">
             <h3>Módulos do assistente</h3>
-            <p class="wa-copy">Os recursos abaixo serão liberados após a homologação.</p>
+            <p class="wa-copy">As opções disponíveis dependem dos módulos e das suas permissões no GestFlow.</p>
             <div class="wa-modules">
-                <article class="wa-module"><strong>Orçamentos</strong><small>Criação de propostas, aprovação e PDF.</small><span class="wa-pending">Em breve</span></article>
-                <article class="wa-module"><strong>Financeiro</strong><small>Lançamentos e consultas com confirmação.</small><span class="wa-pending">Em breve</span></article>
+                <article class="wa-module"><strong>Orçamentos</strong><small>Criação de propostas, aprovação e PDF.</small></article>
+                <article class="wa-module"><strong>Financeiro</strong><small>Lançamentos com confirmação.</small></article>
                 <article class="wa-module"><strong>Relatórios</strong><small>Indicadores e resultados da empresa.</small><span class="wa-pending">Em breve</span></article>
             </div>
         </section>

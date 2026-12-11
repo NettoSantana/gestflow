@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-09 07:24:48 (America/Bahia)
-# Motivo: Numerar as ações no WhatsApp, validar a validade antes da prévia e reduzir etapas do orçamento por áudio.
+# Último recode: 2026-12-11 09:16:56 (America/Bahia)
+# Motivo: Liberar o Assistente WhatsApp como módulo por empresa no canal oficial compartilhado.
 
 from __future__ import annotations
 
@@ -128,17 +128,19 @@ GESTFLOW_MODULOS = [
     {"codigo": "agendamentos", "nome": "Agendamentos", "grupo": "Serviços", "descricao": "Agenda de atendimentos por cliente, profissional, data e horário."},
     {"codigo": "registro_ponto", "nome": "Registro de Ponto", "grupo": "Equipe", "descricao": "Entrada, intervalo, retorno, saída e espelho de ponto dos funcionários."},
     {"codigo": "gestao_atividades", "nome": "Gestão de Atividades", "grupo": "Gestão", "descricao": "Ações paralelas e atividades de serviço com responsáveis, prazos, e-mail e cronograma."},
+    {"codigo": "assistente_whatsapp", "nome": "Assistente WhatsApp", "grupo": "Gestão", "descricao": "Orçamentos e financeiro por mensagem ou áudio no WhatsApp oficial do GestFlow."},
     {"codigo": "indflow", "nome": "IndFlow", "grupo": "Industrial", "descricao": "Produção, paradas, histórico e indicadores operacionais da indústria."},
 ]
 
 GESTFLOW_MODULOS_NUCLEO = {"clientes", "orcamentos", "vendas", "financeiro"}
-GESTFLOW_MODULOS_ESPECIALIZADOS = {"equipamentos", "vitrine", "emprestimos", "indflow"}
+GESTFLOW_MODULOS_ESPECIALIZADOS = {"equipamentos", "vitrine", "emprestimos", "indflow", "assistente_whatsapp"}
 GESTFLOW_MODULOS_OPERACIONAIS = {
     modulo["codigo"] for modulo in GESTFLOW_MODULOS
     if modulo["codigo"] not in GESTFLOW_MODULOS_NUCLEO
     and modulo["codigo"] not in GESTFLOW_MODULOS_ESPECIALIZADOS
 }
 GESTFLOW_MODULOS_PADRAO = {modulo["codigo"]: True for modulo in GESTFLOW_MODULOS}
+GESTFLOW_MODULOS_PADRAO["assistente_whatsapp"] = False
 GESTFLOW_MODULOS_CODIGOS = set(GESTFLOW_MODULOS_PADRAO)
 
 GESTFLOW_ACOES_PERMISSAO = [
@@ -1726,7 +1728,7 @@ def normalizar_modulos_empresa(valor: Any) -> dict[str, bool]:
 
 
 def serializar_modulos_empresa(modulos: dict[str, bool]) -> str:
-    normalizado = {codigo: bool(modulos.get(codigo, True)) for codigo in sorted(GESTFLOW_MODULOS_CODIGOS)}
+    normalizado = {codigo: bool(modulos.get(codigo, GESTFLOW_MODULOS_PADRAO[codigo])) for codigo in sorted(GESTFLOW_MODULOS_CODIGOS)}
     return json.dumps(normalizado, ensure_ascii=False, sort_keys=True)
 
 
@@ -1947,6 +1949,7 @@ def modulo_por_rota(path: str) -> str:
         ("/registro-ponto", "registro_ponto"),
         ("/gestao-atividades", "gestao_atividades"),
         ("/indflow", "indflow"),
+        ("/assistente/whatsapp", "assistente_whatsapp"),
         ("/configuracoes", "configuracoes"),
         ("/admin", "admin"),
     ]
@@ -2091,13 +2094,17 @@ def _registrar_envio_whatsapp(
         message_id = str(mensagens[0].get("id") or "").strip()
 
     agora = datetime.now(ZoneInfo("UTC")).isoformat(timespec="seconds")
-    evento_payload = {"request": payload_enviado, "response": resposta_api}
+    evento_payload = {} if vinculo_piloto else {"request": payload_enviado, "response": resposta_api}
+    if vinculo_piloto:
+        texto = "[resposta protegida]"
+        erro = "" if sucesso else "Envio do assistente recusado."
     event_key = f"outbound:{message_id or secrets.token_hex(16)}"
     request_hash = _hash_whatsapp(payload_enviado)
 
     try:
         with conectar_db() as conn:
-            _garantir_integracoes_ambiente_whatsapp(conn)
+            if not vinculo_piloto:
+                _garantir_integracoes_ambiente_whatsapp(conn)
             integracao = None if vinculo_piloto else _buscar_integracao_whatsapp(conn, phone_number_id, waba_id)
             conn.execute(
                 """
@@ -2112,7 +2119,7 @@ def _registrar_envio_whatsapp(
                 (
                     event_key, request_hash, (integracao or {}).get("empresa_id"), (integracao or {}).get("id"),
                     waba_id, phone_number_id, (integracao or {}).get("display_phone_number", ""), message_id,
-                    "accepted" if sucesso else "failed", tipo, destinatario, texto, erro, agora,
+                    "accepted" if sucesso else "failed", tipo, "" if vinculo_piloto else destinatario, texto, erro, agora,
                     _json_canonico_whatsapp(evento_payload), "processed" if sucesso else "failed", agora, agora,
                 ),
             )
@@ -2179,7 +2186,7 @@ def enviar_payload_whatsapp(
         except json.JSONDecodeError:
             resposta_json = {"raw": bruto[:2000]}
         detalhe = _mensagem_erro_graph_whatsapp(resposta_json, exc.code)
-        app.logger.warning("Envio do WhatsApp recusado pela Meta: %s", detalhe)
+        app.logger.warning("Envio do WhatsApp recusado pela Meta: %s", exc.code if vinculo_piloto else detalhe)
         if tipo == "template":
             template_diagnostico = payload.get("template") or {}
             app.logger.warning(
@@ -2647,34 +2654,51 @@ def _extrair_eventos_whatsapp(payload: dict[str, Any], hash_requisicao: str) -> 
 
 def _wa_vinculo_habilitado() -> bool:
     ambiente = _variavel_ambiente_whatsapp("RAILWAY_ENVIRONMENT_NAME")
-    piloto_producao = (ambiente == "production"
-        and _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_HABILITADO") == "1"
-        and bool(_variavel_ambiente_whatsapp("WHATSAPP_PILOTO_EMAIL")))
-    return bool(GESTFLOW_SESSION_SECRET_CONFIGURADA and
-                (ambiente == "dev" or piloto_producao) and
-                _variavel_ambiente_whatsapp("WHATSAPP_WABA_ID") and
-                _variavel_ambiente_whatsapp("WHATSAPP_PHONE_NUMBER_ID"))
+    return bool(GESTFLOW_SESSION_SECRET_CONFIGURADA and ambiente in {"dev", "production"}
+                and _variavel_ambiente_whatsapp("META_APP_SECRET")
+                and _variavel_ambiente_whatsapp("WHATSAPP_ACCESS_TOKEN")
+                and _variavel_ambiente_whatsapp("WHATSAPP_WABA_ID")
+                and _variavel_ambiente_whatsapp("WHATSAPP_PHONE_NUMBER_ID"))
 
 
-def _wa_vinculo_numero_autorizado(numero: str) -> str:
+def _wa_vinculo_variantes(numero: str) -> tuple[str, str]:
     if not re.fullmatch(r"[1-9][0-9]{9,14}", numero):
-        return ""
-    autorizados = {
-        item.strip() for item in _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_REMETENTES").split(",")
-        if re.fullmatch(r"[1-9][0-9]{9,14}", item.strip())
-    }
-    def referencia(valor: str) -> str:
-        if re.fullmatch(r"55[1-9][0-9]9[6-9][0-9]{7}", valor):
-            return valor[:4] + valor[5:]
-        return valor
-    correspondentes = {item for item in autorizados if referencia(item) == referencia(numero)}
-    if len(correspondentes) != 1:
-        return ""
-    return next(iter(correspondentes))
+        return "", ""
+    # O remetente da Meta pode vir com ou sem o nono dígito do celular brasileiro.
+    if re.fullmatch(r"55[1-9][0-9]9[6-9][0-9]{7}", numero):
+        return numero, numero[:4] + numero[5:]
+    if re.fullmatch(r"55[1-9][0-9][6-9][0-9]{7}", numero):
+        return numero, numero[:4] + "9" + numero[4:]
+    return numero, numero
 
 
-def _wa_vinculo_piloto(numero: str) -> bool:
-    return bool(_wa_vinculo_numero_autorizado(numero))
+def _wa_vinculo_remetente(conn: sqlite3.Connection, numero: str) -> sqlite3.Row | None:
+    variantes = _wa_vinculo_variantes(numero)
+    if not variantes[0]:
+        return None
+    rows = conn.execute("""SELECT * FROM whatsapp_vinculos
+        WHERE telefone IN (?,?) AND revogado_em IS NULL""", variantes).fetchall()
+    return rows[0] if len(rows) == 1 else None
+
+
+def _wa_vinculo_chave(vinculo: sqlite3.Row | dict[str, Any]) -> tuple[int, int, int, int]:
+    return (vinculo["usuario_id"], vinculo["empresa_id"], vinculo["sessao_versao"], vinculo["vinculado_em"])
+
+
+def _wa_vinculo_resposta_autorizada(remetente: str, chave: tuple[int, int, int, int]) -> bool:
+    from contextlib import closing
+
+    if not _wa_vinculo_habilitado():
+        return False
+    with closing(conectar_db()) as conn:
+        vinculo = _wa_vinculo_remetente(conn, remetente)
+        return bool(vinculo and _wa_vinculo_chave(vinculo) == chave
+                    and _wa_vinculo_identidade(conn, *chave[:3]))
+
+
+def _wa_vinculo_numero_autorizado(conn: sqlite3.Connection, numero: str) -> str:
+    vinculo = _wa_vinculo_remetente(conn, numero)
+    return str(vinculo["telefone"]) if vinculo else ""
 
 
 def _wa_vinculo_tabelas(conn: sqlite3.Connection) -> None:
@@ -2700,28 +2724,55 @@ def _wa_vinculo_hash(codigo: str) -> str:
 def _wa_vinculo_identidade(conn: sqlite3.Connection, usuario: int, empresa: int, versao: int) -> bool:
     if min(usuario, empresa, versao) <= 0:
         return False
-    row = conn.execute("""SELECT u.email FROM usuarios u JOIN empresas e ON e.id = u.empresa_id
+    row = conn.execute("""SELECT u.perfil, u.permissoes_json, e.modulos_ativos
+        FROM usuarios u JOIN empresas e ON e.id = u.empresa_id
         WHERE u.id = ? AND u.empresa_id = ? AND u.sessao_versao = ?
         AND lower(trim(u.status)) = 'ativo' AND lower(trim(e.status)) IN ('ativo','trial')""",
         (usuario, empresa, versao)).fetchone()
-    email_piloto = _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_EMAIL").lower()
-    return bool(row and (not email_piloto or str(row["email"]).strip().lower() == email_piloto))
+    return bool(row and normalizar_modulos_empresa(row["modulos_ativos"])["assistente_whatsapp"]
+                and usuario_tem_permissao("assistente_whatsapp", "visualizar", dict(row)))
+
+
+def _wa_vinculo_migrar_piloto() -> None:
+    email = _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_EMAIL").lower()
+    telefones = {n.strip() for n in _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_REMETENTES").split(",") if n.strip()}
+    with conectar_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _wa_vinculo_tabelas(conn)
+        if not email or not telefones:
+            return
+        vinculos = conn.execute("""SELECT v.telefone, e.id, e.modulos_ativos
+            FROM whatsapp_vinculos v JOIN usuarios u ON u.id=v.usuario_id AND u.empresa_id=v.empresa_id
+            JOIN empresas e ON e.id=v.empresa_id
+            WHERE v.revogado_em IS NULL AND lower(trim(u.email))=? AND u.sessao_versao=v.sessao_versao
+            AND lower(trim(u.status))='ativo' AND lower(trim(e.status)) IN ('ativo','trial')""", (email,)).fetchall()
+        for vinculo in vinculos:
+            if vinculo["telefone"] not in telefones:
+                continue
+            modulos_brutos = vinculo["modulos_ativos"]
+            try:
+                preferencias = json.loads(modulos_brutos or "{}")
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(preferencias, (dict, list)) or "assistente_whatsapp" in preferencias:
+                continue
+            modulos = normalizar_modulos_empresa(modulos_brutos)
+            modulos["assistente_whatsapp"] = True
+            conn.execute("UPDATE empresas SET modulos_ativos=? WHERE id=?",
+                         (serializar_modulos_empresa(modulos), vinculo["id"]))
 
 
 def _wa_vinculo_receber(conn: sqlite3.Connection, numero: str, texto: str) -> str:
-    numero_autorizado = _wa_vinculo_numero_autorizado(numero)
-    if not _wa_vinculo_habilitado() or not numero_autorizado:
-        app.logger.warning("[WA_VINCULO] bloqueado: habilitado=%s remetente_autorizado=%s", _wa_vinculo_habilitado(), bool(numero_autorizado))
+    variantes = _wa_vinculo_variantes(numero)
+    if not _wa_vinculo_habilitado() or not variantes[0]:
         return ""
-    app.logger.warning("[WA_VINCULO] normalizacao_nono_digito=%s", numero != numero_autorizado)
-    numero = numero_autorizado
-    _wa_vinculo_tabelas(conn)
+    chave_tentativas = min(variantes, key=len)
     agora = _wa_vinculo_agora()
     janela = agora // 600
     conn.execute("""INSERT INTO whatsapp_vinculo_tentativas(telefone,janela,quantidade) VALUES (?,?,1)
         ON CONFLICT(telefone) DO UPDATE SET quantidade=CASE WHEN janela=excluded.janela
-        THEN quantidade+1 ELSE 1 END, janela=excluded.janela""", (numero, janela))
-    quantidade = conn.execute("SELECT quantidade FROM whatsapp_vinculo_tentativas WHERE telefone=?", (numero,)).fetchone()[0]
+        THEN quantidade+1 ELSE 1 END, janela=excluded.janela""", (chave_tentativas, janela))
+    quantidade = conn.execute("SELECT quantidade FROM whatsapp_vinculo_tentativas WHERE telefone=?", (chave_tentativas,)).fetchone()[0]
     recusado = "Código inválido, expirado ou indisponível. Consulte o GestFlow."
     if quantidade > 5:
         app.logger.warning("[WA_VINCULO] bloqueado: limite_tentativas")
@@ -2731,8 +2782,8 @@ def _wa_vinculo_receber(conn: sqlite3.Connection, numero: str, texto: str) -> st
         app.logger.warning("[WA_VINCULO] recusado: formato_codigo")
         return recusado
     codigo = conn.execute("""SELECT * FROM whatsapp_vinculo_codigos
-        WHERE codigo_hash=? AND telefone=? AND usado_em IS NULL AND expira_em>?""",
-        (_wa_vinculo_hash(partes[1].lower()), numero, agora)).fetchone()
+        WHERE codigo_hash=? AND telefone IN (?,?) AND usado_em IS NULL AND expira_em>?""",
+        (_wa_vinculo_hash(partes[1].lower()), *variantes, agora)).fetchone()
     if not codigo:
         app.logger.warning("[WA_VINCULO] recusado: codigo_inexistente_expirado_usado_ou_numero_divergente")
         return recusado
@@ -2740,22 +2791,23 @@ def _wa_vinculo_receber(conn: sqlite3.Connection, numero: str, texto: str) -> st
     if not _wa_vinculo_identidade(conn, usuario, empresa, versao):
         app.logger.warning("[WA_VINCULO] recusado: identidade")
         return recusado
-    existente = conn.execute("SELECT * FROM whatsapp_vinculos WHERE telefone=?", (numero,)).fetchone()
-    if existente and (existente["usuario_id"] != usuario or existente["empresa_id"] != empresa):
-        app.logger.warning("[WA_VINCULO] recusado: vinculo_de_outra_conta")
+    existentes = conn.execute("""SELECT * FROM whatsapp_vinculos
+        WHERE telefone IN (?,?) AND revogado_em IS NULL""", variantes).fetchall()
+    if len(existentes) > 1 or any(v["usuario_id"] != usuario or v["empresa_id"] != empresa for v in existentes):
+        app.logger.warning("[WA_VINCULO] recusado: vinculo_de_outra_conta_ou_ambiguo")
         return recusado
-    outro = conn.execute("""SELECT 1 FROM whatsapp_vinculos
-        WHERE usuario_id=? AND telefone<>? AND revogado_em IS NULL""", (usuario, numero)).fetchone()
-    if outro:
-        app.logger.warning("[WA_VINCULO] recusado: usuario_com_outro_vinculo")
+    numero = existentes[0]["telefone"] if existentes else codigo["telefone"]
+    if conn.execute("""SELECT 1 FROM whatsapp_vinculos
+        WHERE usuario_id=? AND telefone<>? AND revogado_em IS NULL""", (usuario, numero)).fetchone():
         return recusado
     conn.execute("""INSERT INTO whatsapp_vinculos
         (telefone,usuario_id,empresa_id,sessao_versao,vinculado_em,revogado_em) VALUES (?,?,?,?,?,NULL)
-        ON CONFLICT(telefone) DO UPDATE SET sessao_versao=excluded.sessao_versao,
-        vinculado_em=excluded.vinculado_em,revogado_em=NULL""", (numero, usuario, empresa, versao, agora))
+        ON CONFLICT(telefone) DO UPDATE SET usuario_id=excluded.usuario_id, empresa_id=excluded.empresa_id,
+        sessao_versao=excluded.sessao_versao, vinculado_em=excluded.vinculado_em,revogado_em=NULL""",
+        (numero, usuario, empresa, versao, agora))
     conn.execute("UPDATE whatsapp_vinculo_codigos SET usado_em=? WHERE usuario_id=?", (agora, usuario))
     app.logger.warning("[WA_VINCULO] vinculo_registrado_na_transacao")
-    return "GestFlow: WhatsApp vinculado com sucesso. Os módulos comerciais ainda estão em homologação."
+    return "GestFlow: WhatsApp vinculado com sucesso. Envie MENU para ver as opções da sua empresa."
 
 
 @app.route("/assistente/whatsapp", methods=["GET", "POST"])
@@ -2779,12 +2831,9 @@ def assistente_whatsapp_vinculo() -> Response:
         with conectar_db() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if not _wa_vinculo_identidade(conn, usuario, empresa, versao):
-                erro, http_status = "Acesso negado ao piloto.", 403
+                erro, http_status = "Você não tem acesso ao Assistente WhatsApp desta empresa.", 403
             else:
                 autorizado = True
-                _wa_vinculo_tabelas(conn)
-                numeros = [n.strip() for n in _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_REMETENTES").split(",") if _wa_vinculo_piloto(n.strip())]
-                telefone = numeros[0] if len(numeros) == 1 else ""
                 if request.method == "POST":
                     if not hmac.compare_digest(str(csrf).encode("utf-8"), str(request.form.get("csrf") or "").encode("utf-8")):
                         erro, http_status = "Solicitação inválida. Atualize a página.", 403
@@ -2799,16 +2848,16 @@ def assistente_whatsapp_vinculo() -> Response:
                             aviso = "Vinculação e códigos pendentes revogados."
                         elif acao == "gerar":
                             numero, _ = _normalizar_destinatario_whatsapp(request.form.get("telefone"))
-                            numero = _wa_vinculo_numero_autorizado(numero)
-                            if not numero:
-                                erro, http_status = "Número indisponível para o piloto. Confira seu WhatsApp pessoal.", 403
+                            oficial, _ = _normalizar_destinatario_whatsapp(_variavel_ambiente_whatsapp("WHATSAPP_DISPLAY_PHONE_NUMBER"))
+                            if not _wa_vinculo_variantes(numero)[0] or (oficial and oficial in _wa_vinculo_variantes(numero)):
+                                erro, http_status = "Informe o número do seu WhatsApp pessoal com DDI e DDD.", 400
                             else:
                                 telefone = numero
                                 anterior = conn.execute("SELECT criado_em FROM whatsapp_vinculo_codigos WHERE usuario_id=?", (usuario,)).fetchone()
                                 if anterior and agora - anterior[0] < 60:
                                     erro, http_status = "Aguarde um minuto antes de gerar outro código.", 429
                                 else:
-                                    codigo = secrets.token_hex(6)
+                                    codigo = secrets.token_hex(16)
                                     conn.execute("""INSERT INTO whatsapp_vinculo_codigos
                                         (usuario_id,empresa_id,telefone,sessao_versao,codigo_hash,criado_em,expira_em,usado_em)
                                         VALUES (?,?,?,?,?,?,?,NULL) ON CONFLICT(usuario_id) DO UPDATE SET
@@ -2820,12 +2869,14 @@ def assistente_whatsapp_vinculo() -> Response:
                             erro, http_status = "Operação inválida.", 400
                 vinculo = conn.execute("""SELECT telefone,sessao_versao FROM whatsapp_vinculos
                     WHERE usuario_id=? AND empresa_id=? AND revogado_em IS NULL""", (usuario, empresa)).fetchone()
-    vinculado = bool(vinculo and vinculo["sessao_versao"] == versao and _wa_vinculo_piloto(vinculo["telefone"]))
+                if vinculo and request.method == "GET":
+                    telefone = vinculo["telefone"]
+    vinculado = bool(vinculo and vinculo["sessao_versao"] == versao)
     status_vinculo = "Vinculado" if vinculado else ("Requer nova autorização" if vinculo else "Não vinculado")
     comando = ("VINCULAR " + codigo.upper()) if codigo else ""
     oficial, _ = _normalizar_destinatario_whatsapp(_variavel_ambiente_whatsapp("WHATSAPP_DISPLAY_PHONE_NUMBER"))
     oficial = oficial if oficial.endswith("9942") else ""
-    wa_link = ("https://wa.me/" + oficial + "?text=" + urllib.parse.quote(comando, safe="")) if comando else ""
+    wa_link = ("https://wa.me/" + oficial + "?text=" + urllib.parse.quote(comando, safe="")) if comando and oficial else ""
     resposta = Response(render_template("assistente_whatsapp.html", autorizado=autorizado, csrf=csrf,
         aviso=aviso, erro=erro, telefone=telefone, vinculado=vinculado, status_vinculo=status_vinculo,
         telefone_vinculado=vinculo["telefone"] if vinculado else "", comando=comando,
@@ -2888,10 +2939,13 @@ def _wa_orcamento_proxima_etapa(dados: dict[str, Any]) -> tuple[str, str]:
 
 
 def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
-    numero = _wa_vinculo_numero_autorizado(remetente)
-    if not numero or not _wa_vinculo_habilitado():
+    if not _wa_vinculo_habilitado():
         return ""
+
     def carregar(conn: sqlite3.Connection):
+        numero = _wa_vinculo_numero_autorizado(conn, remetente)
+        if not numero:
+            return None
         row = conn.execute("""SELECT r.*, u.perfil, u.permissoes_json, e.modulos_ativos
             FROM whatsapp_orcamento_rascunhos r JOIN whatsapp_vinculos v
             ON v.telefone=r.telefone AND v.usuario_id=r.usuario_id AND v.empresa_id=r.empresa_id
@@ -2991,7 +3045,7 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
                 mensagem = ("" if resposta else "Não consegui gerar o escopo. Confira a descrição abaixo ou envie os ajustes.\n") + "*Escopo para revisão*\n" + dados["escopo"] + "\n\n8 — Aprovar escopo\nPara ajustar, descreva a alteração."
         conn.execute("""UPDATE whatsapp_orcamento_rascunhos SET etapa=?,dados_json=?,atualizado_em=?
             WHERE telefone=? AND usuario_id=? AND empresa_id=?""",
-            (etapa,json.dumps(dados,ensure_ascii=False),_wa_vinculo_agora(),numero,row["usuario_id"],row["empresa_id"]))
+            (etapa,json.dumps(dados,ensure_ascii=False),_wa_vinculo_agora(),row["telefone"],row["usuario_id"],row["empresa_id"]))
         conn.commit()
         app.logger.warning("[WA_ORCAMENTO_IA] resultado=%s", resposta["tipo"] if resposta else "fallback")
         return mensagem
@@ -3033,10 +3087,12 @@ def _wa_orcamento_confirmar_pos_commit(remetente: str, orcamento_id: int) -> str
 
 
 def _wa_orcamento_contexto_oficial(remetente: str, orcamento_id: int) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    numero = _wa_vinculo_numero_autorizado(remetente)
-    if not numero or not _wa_vinculo_habilitado() or orcamento_id <= 0:
+    if not _wa_vinculo_habilitado() or orcamento_id <= 0:
         return None
     with conectar_db() as conn:
+        numero = _wa_vinculo_numero_autorizado(conn, remetente)
+        if not numero:
+            return None
         vinculo = conn.execute("""SELECT v.*, u.nome AS usuario_nome, u.perfil, u.permissoes_json, e.modulos_ativos
             FROM whatsapp_vinculos v JOIN usuarios u ON u.id=v.usuario_id AND u.empresa_id=v.empresa_id
             JOIN empresas e ON e.id=v.empresa_id
@@ -3072,7 +3128,7 @@ def _wa_orcamento_pdf_pos_commit(remetente: str, orcamento_id: int, *, cliente: 
     vinculo, dados = contexto
     if not usuario_tem_permissao("orcamentos", "exportar", vinculo):
         return False, "Seu usuário não possui permissão para exportar PDF."
-    destino = _wa_vinculo_numero_autorizado(remetente)
+    destino = remetente
     if cliente:
         with conectar_db() as conn:
             cliente_row = conn.execute("""SELECT telefone FROM clientes
@@ -3094,9 +3150,12 @@ def _wa_orcamento_pdf_pos_commit(remetente: str, orcamento_id: int, *, cliente: 
             if not registro or int(registro["empresa_id"]) != int(vinculo["empresa_id"]):
                 return False, "Orçamento não encontrado para a empresa vinculada."
             pdf, nome_arquivo = _gerar_pdf_whatsapp_modulo("orcamento", registro)
+            if not _wa_vinculo_resposta_autorizada(remetente, _wa_vinculo_chave(vinculo)):
+                return False, "A autorização do WhatsApp mudou. Confira a vinculação."
             enviado, detalhe, _ = enviar_whatsapp_documento_bytes(
                 destino, pdf, nome_arquivo=nome_arquivo,
                 legenda="Orçamento " + str(registro["numero"]) + " - " + str(registro["cliente"]),
+                vinculo_piloto=True,
             )
             if not enviado:
                 app.logger.warning("[WA_ORCAMENTO] pdf_falhou id=%s destinatario=%s", orcamento_id, "cliente" if cliente else "usuario")
@@ -3114,10 +3173,9 @@ def _wa_financeiro_receber(conn: sqlite3.Connection, remetente: str, texto: str,
     iniciar = comando in {"financeiro", "novo financeiro", "nova despesa", "novo recebimento", "nova conta a pagar", "nova conta a receber"}
     natural = re.match(r"^(paguei|recebi|gastei)\s+(.+)$", texto.strip(), re.I)
     comandos = {"aprovar financeiro", "cancelar financeiro", "continuar financeiro"}
-    numero = _wa_vinculo_numero_autorizado(remetente)
+    numero = _wa_vinculo_numero_autorizado(conn, remetente)
     if not numero or not _wa_vinculo_habilitado():
         return None
-    _wa_vinculo_tabelas(conn)
     v = conn.execute("""SELECT v.*, u.nome AS usuario_nome, u.perfil, u.permissoes_json, e.modulos_ativos, e.timezone
         FROM whatsapp_vinculos v JOIN usuarios u ON u.id=v.usuario_id AND u.empresa_id=v.empresa_id
         JOIN empresas e ON e.id=v.empresa_id WHERE v.telefone=? AND v.revogado_em IS NULL""", (numero,)).fetchone()
@@ -3390,10 +3448,9 @@ def _wa_financeiro_receber(conn: sqlite3.Connection, remetente: str, texto: str,
 
 
 def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, tipo: str, *, campos_audio: dict[str, str] | None = None) -> str:
-    numero = _wa_vinculo_numero_autorizado(remetente)
+    numero = _wa_vinculo_numero_autorizado(conn, remetente)
     if not numero or not _wa_vinculo_habilitado():
         return ""
-    _wa_vinculo_tabelas(conn)
     vinculo = conn.execute("""SELECT v.*, u.nome AS usuario_nome, u.perfil, u.permissoes_json, e.modulos_ativos
         FROM whatsapp_vinculos v JOIN usuarios u ON u.id=v.usuario_id AND u.empresa_id=v.empresa_id
         JOIN empresas e ON e.id=v.empresa_id
@@ -3771,10 +3828,8 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
 
 
 def _wa_audio_contexto(conn: sqlite3.Connection, remetente: str) -> tuple[tuple, dict] | None:
-    numero = _wa_vinculo_numero_autorizado(remetente)
+    numero = _wa_vinculo_numero_autorizado(conn, remetente)
     if not numero or not _wa_vinculo_habilitado():
-        return None
-    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='whatsapp_vinculos'").fetchone():
         return None
     vinculo = conn.execute("""SELECT v.*, u.perfil, u.permissoes_json, e.modulos_ativos, e.timezone
         FROM whatsapp_vinculos v JOIN usuarios u ON u.id=v.usuario_id AND u.empresa_id=v.empresa_id
@@ -3971,8 +4026,8 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
     teste_phone_id = _variavel_ambiente_whatsapp("WHATSAPP_PHONE_NUMBER_ID")
     respostas_teste: list[str] = []
     respostas_vinculo: list[tuple[str, str]] = []
-    respostas_orcamento: list[tuple[str, str]] = []
-    audios: list[tuple[str, str, str]] = []
+    respostas_orcamento: list[tuple[str, str, tuple[int, int, int, int]]] = []
+    audios: list[tuple[str, str, str, tuple[int, int, int, int]]] = []
 
     app.logger.warning("[WA_WEBHOOK] eventos_extraidos=%s mensagens_recebidas=%s", len(eventos), sum(e.get("event_type") == "message_received" for e in eventos))
     with conectar_db() as conn:
@@ -3981,34 +4036,31 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             eh_vinculo = (evento.get("event_type") == "message_received"
                 and evento.get("message_type") == "text"
                 and bool(re.match(r"^VINCULAR(?:\s|$)", texto_vinculo, re.IGNORECASE)))
-            if eh_vinculo:
-                app.logger.warning("[WA_VINCULO] evento: habilitado=%s waba_ok=%s telefone_id_ok=%s campo_ok=%s mensagem_id_presente=%s remetente_autorizado=%s",
-                    _wa_vinculo_habilitado(), bool(teste_waba_id and evento.get("waba_id") == teste_waba_id),
-                    bool(teste_phone_id and evento.get("phone_number_id") == teste_phone_id),
-                    evento.get("field_name") == "messages", bool(evento.get("message_id")),
-                    _wa_vinculo_piloto(str(evento.get("sender_phone") or "")))
-                evento["message_text"] = "[vinculação protegida]"
-                evento["payload_json"] = "{}"
-            eh_piloto_orcamento = bool(not eh_vinculo and _wa_vinculo_habilitado()
-                and teste_waba_id and evento.get("waba_id") == teste_waba_id
-                and teste_phone_id and evento.get("phone_number_id") == teste_phone_id
-                and evento.get("event_type") == "message_received" and evento.get("field_name") == "messages"
-                and evento.get("message_id") and _wa_vinculo_piloto(str(evento.get("sender_phone") or ""))
-                and texto_vinculo.upper() != "TESTE GESTFLOW 9942")
-            eh_audio = eh_piloto_orcamento and evento.get("message_type") == "audio"
+            remetente = str(evento.get("sender_phone") or "")
+            canal_assistente = bool(teste_phone_id and evento.get("phone_number_id") == teste_phone_id)
+            mensagem_assistente = bool(canal_assistente and teste_waba_id and evento.get("waba_id") == teste_waba_id
+                and evento.get("event_type") == "message_received"
+                and evento.get("field_name") == "messages" and evento.get("message_id"))
+            eh_teste = texto_vinculo.upper() == "TESTE GESTFLOW 9942"
+            vinculo = (_wa_vinculo_remetente(conn, remetente)
+                       if mensagem_assistente and _wa_vinculo_habilitado() and not eh_vinculo and not eh_teste else None)
+            eh_assistente = bool(vinculo and _wa_vinculo_identidade(
+                conn, vinculo["usuario_id"], vinculo["empresa_id"], vinculo["sessao_versao"]))
+            eh_audio = eh_assistente and evento.get("message_type") == "audio"
             media_id = ""
             if eh_audio:
                 mensagem = json.loads(evento["payload_json"]).get("message") or {}
                 audio = mensagem.get("audio")
                 if isinstance(audio, dict):
                     media_id = str(audio.get("id") or "")
-            if eh_piloto_orcamento:
-                evento["message_text"] = "[mensagem do assistente protegida]"
+            protegido = eh_vinculo or canal_assistente
+            if protegido:
+                evento["message_text"] = "[mensagem protegida]" if evento.get("event_type") == "message_received" else ""
                 evento["payload_json"] = "{}"
-            integracao = None if eh_vinculo or eh_piloto_orcamento else _buscar_integracao_whatsapp(
-                conn,
-                str(evento.get("phone_number_id") or ""),
-                str(evento.get("waba_id") or ""),
+                for campo in ("sender_phone", "recipient_phone", "sender_name", "error_title", "error_message"):
+                    evento[campo] = ""
+            integracao = None if protegido else _buscar_integracao_whatsapp(
+                conn, str(evento.get("phone_number_id") or ""), str(evento.get("waba_id") or ""),
             )
             cursor = conn.execute(
                 """
@@ -4068,22 +4120,18 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             )
             if cursor.rowcount == 1:
                 inseridos += 1
-                remetente = str(evento.get("sender_phone") or "")
-                if (eh_vinculo and _wa_vinculo_habilitado() and teste_waba_id and teste_phone_id
-                    and evento.get("waba_id") == teste_waba_id
-                    and evento.get("phone_number_id") == teste_phone_id
-                    and evento.get("field_name") == "messages" and evento.get("message_id")):
+                if eh_vinculo and mensagem_assistente and _wa_vinculo_habilitado():
                     resposta_vinculo = _wa_vinculo_receber(conn, remetente, texto_vinculo)
                     if resposta_vinculo:
                         respostas_vinculo.append((remetente, resposta_vinculo))
                 if eh_audio:
-                    audios.append((remetente, media_id, str(evento["phone_number_id"])))
-                elif eh_piloto_orcamento:
+                    audios.append((remetente, media_id, str(evento["phone_number_id"]), _wa_vinculo_chave(vinculo)))
+                elif eh_assistente:
                     resposta_orcamento = _wa_financeiro_receber(conn, remetente, texto_vinculo, str(evento.get("message_type") or ""))
                     if resposta_orcamento is None:
                         resposta_orcamento = _wa_orcamento_receber(conn, remetente, texto_vinculo, str(evento.get("message_type") or ""))
                     if resposta_orcamento:
-                        respostas_orcamento.append((remetente, resposta_orcamento))
+                        respostas_orcamento.append((remetente, resposta_orcamento, _wa_vinculo_chave(vinculo)))
                 if (
                     teste_ativo
                     and teste_waba_id and evento.get("waba_id") == teste_waba_id
@@ -4093,7 +4141,7 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
                     and evento.get("message_type") == "text"
                     and evento.get("message_id")
                     and remetente and remetente in teste_remetentes
-                    and str(evento.get("message_text") or "").strip().upper() == "TESTE GESTFLOW 9942"
+                    and eh_teste
                 ):
                     respostas_teste.append(remetente)
                 if str(evento.get("event_type") or "") == "message_status":
@@ -4129,12 +4177,16 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
         if not sucesso:
             app.logger.warning("GestFlow piloto: confirmação de vinculação não aceita pela Meta.")
 
-    for remetente, media_id, phone_id in audios:
+    for remetente, media_id, phone_id, chave in audios:
+        if not _wa_vinculo_resposta_autorizada(remetente, chave):
+            continue
         mensagem = _wa_audio_processar(remetente, media_id, phone_id)
         if mensagem:
-            respostas_orcamento.append((remetente, mensagem))
+            respostas_orcamento.append((remetente, mensagem, chave))
 
-    for remetente, mensagem in respostas_orcamento:
+    for remetente, mensagem, chave in respostas_orcamento:
+        if not _wa_vinculo_resposta_autorizada(remetente, chave):
+            continue
         acao_pdf = ""
         orcamento_pdf_id = 0
         if mensagem.startswith("__WA_ORCAMENTO_CRIADO__:"):
@@ -4170,6 +4222,8 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             if parte.strip():
                 blocos.append(parte)
         for parte in blocos:
+            if not _wa_vinculo_resposta_autorizada(remetente, chave):
+                break
             sucesso, _, _ = enviar_payload_whatsapp(remetente, {"body": parte}, tipo="text",
                 texto_log="[resposta do assistente de orçamentos]", vinculo_piloto=True)
             app.logger.warning("[WA_ORCAMENTO] resposta_aceita_meta=%s", sucesso)
@@ -4179,14 +4233,16 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             enviado, detalhe_pdf = _wa_orcamento_pdf_pos_commit(
                 remetente, orcamento_pdf_id, cliente=(acao_pdf == "cliente"),
             )
-            if acao_pdf == "cliente" or not enviado:
+            if (acao_pdf == "cliente" or not enviado) and _wa_vinculo_resposta_autorizada(remetente, chave):
                 enviar_payload_whatsapp(
                     remetente, {"body": detalhe_pdf}, tipo="text",
                     texto_log="[resultado do PDF de orçamento]", vinculo_piloto=True,
                 )
 
     for remetente in respostas_teste:
-        sucesso, _, _ = enviar_whatsapp(remetente, "GestFlow recebeu seu teste. A conexão do WhatsApp está funcionando.")
+        sucesso, _, _ = enviar_payload_whatsapp(remetente,
+            {"body": "GestFlow recebeu seu teste. A conexão do WhatsApp está funcionando."},
+            tipo="text", vinculo_piloto=True)
         if not sucesso:
             app.logger.warning("GestFlow piloto: a API não aceitou a resposta automática.")
 
@@ -4543,6 +4599,9 @@ def acao_permissao_por_requisicao() -> str:
     endpoint = str(request.endpoint or "").strip().lower()
     caminho = str(request.path or "").strip().lower()
     metodo = str(request.method or "GET").upper()
+
+    if endpoint == "assistente_whatsapp_vinculo":
+        return "visualizar"
 
     if endpoint == "novo_contrato":
         return "criar"
@@ -5632,10 +5691,11 @@ def listar_notificacoes_usuario(
 @app.context_processor
 def injetar_usuario_logado() -> dict[str, Any]:
     contexto_notificacoes = montar_contexto_notificacoes_topbar()
+    modulos_ativos = buscar_modulos_empresa() if session.get("usuario_id") else dict(GESTFLOW_MODULOS_PADRAO)
     return {
         "usuario_logado": usuario_logado(),
-        "wa_piloto_visivel": bool(session.get("usuario_id") and _wa_vinculo_habilitado()
-            and (not _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_EMAIL") or str(session.get("usuario_email") or "").lower() == _variavel_ambiente_whatsapp("WHATSAPP_PILOTO_EMAIL").lower())),
+        "wa_assistente_visivel": bool(session.get("usuario_id") and modulos_ativos["assistente_whatsapp"]
+            and _wa_vinculo_habilitado() and usuario_tem_permissao("assistente_whatsapp", "visualizar")),
         "notificacoes": contexto_notificacoes["notificacoes_nao_lidas"],
         "notificacoes_nao_lidas": contexto_notificacoes["notificacoes_nao_lidas"],
         "notificacoes_topbar": contexto_notificacoes["notificacoes_topbar"],
@@ -5646,7 +5706,7 @@ def injetar_usuario_logado() -> dict[str, Any]:
         "timezone_empresa": timezone_empresa(),
         "gestflow_versao": GESTFLOW_VERSAO,
         "gestflow_modulos": GESTFLOW_MODULOS,
-        "gestflow_modulos_ativos": buscar_modulos_empresa() if session.get("usuario_id") else dict(GESTFLOW_MODULOS_PADRAO),
+        "gestflow_modulos_ativos": modulos_ativos,
         "modulo_ativo": modulo_empresa_ativo,
         "tem_permissao": usuario_tem_permissao,
         "modulo_usuario_visivel": modulo_usuario_visivel,
@@ -49324,6 +49384,7 @@ def enviar_whatsapp_documento_bytes(
     *,
     nome_arquivo: str,
     legenda: str = "",
+    vinculo_piloto: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
     if not pdf or not bytes(pdf).startswith(b"%PDF"):
         return False, "O conteúdo informado não é um PDF válido.", {}
@@ -49345,6 +49406,7 @@ def enviar_whatsapp_documento_bytes(
         conteudo,
         tipo="document",
         texto_log=legenda_limpa or nome,
+        vinculo_piloto=vinculo_piloto,
     )
     if isinstance(resposta, dict):
         resposta.setdefault("media_upload", resposta_upload)
@@ -49514,6 +49576,7 @@ def enviar_whatsapp_modulo(modulo: str, registro_id: int) -> Response:
 
 garantir_migracao_origem_orcamento_os()
 iniciar_banco()
+_wa_vinculo_migrar_piloto()
 garantir_estrutura_configuracoes_modulos()
 garantir_estrutura_contratos()
 garantir_estrutura_gestao_atividades()

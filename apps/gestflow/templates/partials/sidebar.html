@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\partials\sidebar.html
-Último recode: 2026-12-07 15:17:49 (America/Bahia)
-Motivo: Incluir o acesso ao assistente WhatsApp somente para o piloto autorizado.
+Último recode: 2026-12-11 09:16:56 (America/Bahia)
+Motivo: Mostrar o Assistente WhatsApp para os usuários autorizados no módulo da empresa.
 #}
 
 {% set _path = request.path if request is defined else '' %}
@@ -50,7 +50,7 @@ Motivo: Incluir o acesso ao assistente WhatsApp somente para o piloto autorizado
                 </a>
             </li>
 
-            {% if wa_piloto_visivel|default(false) %}
+            {% if wa_assistente_visivel|default(false) %}
             <li class="menu-item {% if _path.startswith('/assistente/whatsapp') %}active{% endif %}">
                 <a href="/assistente/whatsapp">
                     <span class="menu-icon">✉</span>
