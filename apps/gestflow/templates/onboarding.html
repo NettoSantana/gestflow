@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\onboarding.html
-Último recode: 2026-11-14 06:47:08 (America/Bahia)
-Motivo: Unir DEV e MAIN e permitir concluir a configuração inicial sem depender de JavaScript.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -147,7 +147,7 @@ Motivo: Unir DEV e MAIN e permitir concluir a configuração inicial sem depende
                         <h1 class="onboarding-title">Vamos preparar o GestFlow para sua empresa.</h1>
                         <p class="onboarding-subtitle">Você só precisa contar, de forma simples, como trabalha. O GestFlow organiza o restante para você.</p>
                         <span class="time-note">Leva menos de 1 minuto</span>
-                        <div class="welcome-action"><button type="submit" class="btn-start" name="onboarding_acao" value="comecar" formnovalidate>Começar</button></div>
+                        <div class="welcome-action"><button type="submit" class="gf-action-start btn-start" name="onboarding_acao" value="comecar" formnovalidate>Começar</button></div>
                     </div>
                 </section>
 
@@ -178,7 +178,7 @@ Motivo: Unir DEV e MAIN e permitir concluir a configuração inicial sem depende
                         </label>
                     </div>
                     <div class="inline-error" id="erro-tipo">Escolha uma opção para continuar.</div>
-                    <div class="onboarding-actions"><span></span><button type="submit" class="btn-next" name="onboarding_acao" value="avancar_tipo" formnovalidate>Continuar</button></div>
+                    <div class="onboarding-actions"><span></span><button type="submit" class="gf-action-confirm btn-next" name="onboarding_acao" value="avancar_tipo" formnovalidate>Continuar</button></div>
                 </section>
 
                 <section class="onboarding-step{% if passo == 2 %} active{% endif %}" data-step="2">
@@ -228,7 +228,7 @@ Motivo: Unir DEV e MAIN e permitir concluir a configuração inicial sem depende
                     </div>
 
                     <div class="inline-error" id="erro-fluxo">Escolha pelo menos uma opção para continuar.</div>
-                    <div class="onboarding-actions"><button type="submit" class="btn-back" name="onboarding_acao" value="voltar_tipo" formnovalidate>Voltar</button><button type="submit" class="btn-next" name="onboarding_acao" value="avancar_fluxo" formnovalidate>Continuar</button></div>
+                    <div class="onboarding-actions"><button type="submit" class="gf-action-secondary btn-back" name="onboarding_acao" value="voltar_tipo" formnovalidate>Voltar</button><button type="submit" class="gf-action-confirm btn-next" name="onboarding_acao" value="avancar_fluxo" formnovalidate>Continuar</button></div>
                 </section>
 
                 <section class="onboarding-step{% if passo == 3 %} active{% endif %}" data-step="3">
@@ -243,7 +243,7 @@ Motivo: Unir DEV e MAIN e permitir concluir a configuração inicial sem depende
                         <label class="option-card"><input type="checkbox" name="controle" value="servicos_andamento" {% if 'servicos_andamento' in formulario_onboarding.controle %}checked{% endif %}><span class="option-icon">🔧</span><span class="option-copy"><strong>Serviços em andamento</strong><small>Quero acompanhar o que está sendo executado.</small></span></label>
                         <label class="option-card"><input type="checkbox" name="controle" value="vendas_online" {% if 'vendas_online' in formulario_onboarding.controle %}checked{% endif %}><span class="option-icon">🌐</span><span class="option-copy"><strong>Vendas pela internet</strong><small>Quero divulgar e receber pedidos online.</small></span></label>
                     </div>
-                    <div class="onboarding-actions"><button type="submit" class="btn-back" name="onboarding_acao" value="voltar_fluxo" formnovalidate>Voltar</button><button type="submit" class="btn-next" name="onboarding_acao" value="resumo" formnovalidate>Continuar</button></div>
+                    <div class="onboarding-actions"><button type="submit" class="gf-action-secondary btn-back" name="onboarding_acao" value="voltar_fluxo" formnovalidate>Voltar</button><button type="submit" class="gf-action-confirm btn-next" name="onboarding_acao" value="resumo" formnovalidate>Continuar</button></div>
                 </section>
 
                 <section class="onboarding-step ready-step{% if passo == 4 %} active{% endif %}" data-step="4">
@@ -259,7 +259,7 @@ Motivo: Unir DEV e MAIN e permitir concluir a configuração inicial sem depende
                         </div>
                         <div class="ready-note">Você poderá ajustar essas escolhas depois, sem perder nenhum dado.</div>
                         <div class="ready-actions">
-                            <button type="submit" class="btn-start" name="onboarding_acao" value="concluir">Começar a usar</button>
+                            <button type="submit" class="gf-action-start btn-start" name="onboarding_acao" value="concluir">Começar a usar</button>
                             <button type="submit" class="review-link" name="onboarding_acao" value="revisar" formnovalidate>Quero revisar minhas respostas</button>
                         </div>
                     </div>

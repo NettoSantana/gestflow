@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\venda_editar.html
-Último recode: 2026-08-28 12:04 (America/Bahia)
-Motivo: Permitir editar Venda concretizada; ao salvar uma Venda finalizada, o sistema a reabre e estorna as integrações antes da alteração.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -399,7 +399,7 @@ Motivo: Permitir editar Venda concretizada; ao salvar uma Venda finalizada, o si
                     <h3 class="page-title">Editar venda {{ venda.numero or venda.id }}</h3>
                     <p class="page-subtitle">Atualize os dados gerais, produtos, serviços, totais e forma de pagamento da venda.</p>
                 </div>
-                <a href="/vendas/{{ venda.id }}" class="btn-dark">Voltar para Detalhes</a>
+                <a href="/vendas/{{ venda.id }}" class="gf-action-secondary btn-dark">Voltar para Detalhes</a>
             </div>
         </section>
 
@@ -441,8 +441,8 @@ Motivo: Permitir editar Venda concretizada; ao salvar uma Venda finalizada, o si
                 </div>
             </section>
 
-            <section class="panel page-section"><div class="panel-header page-header"><div><h3>Produtos</h3><p class="page-subtitle">Atualize os produtos da venda.</p></div></div><div class="client-actions"><button type="button" class="btn-primary-green" onclick="adicionarItem('produto')">+ Adicionar produto</button></div><div class="table-shell"><table class="client-table"><thead><tr><th>Produto</th><th>Detalhes</th><th>Quant.</th><th>Valor</th><th>Desconto</th><th>Subtotal</th><th>Ação</th></tr></thead><tbody id="produto-tbody"></tbody></table></div></section>
-            <section class="panel page-section"><div class="panel-header page-header"><div><h3>Serviços</h3><p class="page-subtitle">Atualize os serviços da venda.</p></div></div><div class="client-actions"><button type="button" class="btn-primary-green" onclick="adicionarItem('servico')">+ Adicionar serviço</button></div><div class="table-shell"><table class="client-table"><thead><tr><th>Serviço</th><th>Detalhes</th><th>Quant.</th><th>Valor</th><th>Desconto</th><th>Subtotal</th><th>Ação</th></tr></thead><tbody id="servico-tbody"></tbody></table></div></section>
+            <section class="panel page-section"><div class="panel-header page-header"><div><h3>Produtos</h3><p class="page-subtitle">Atualize os produtos da venda.</p></div></div><div class="client-actions"><button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarItem('produto')">+ Adicionar produto</button></div><div class="table-shell"><table class="client-table"><thead><tr><th>Produto</th><th>Detalhes</th><th>Quant.</th><th>Valor</th><th>Desconto</th><th>Subtotal</th><th>Ação</th></tr></thead><tbody id="produto-tbody"></tbody></table></div></section>
+            <section class="panel page-section"><div class="panel-header page-header"><div><h3>Serviços</h3><p class="page-subtitle">Atualize os serviços da venda.</p></div></div><div class="client-actions"><button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarItem('servico')">+ Adicionar serviço</button></div><div class="table-shell"><table class="client-table"><thead><tr><th>Serviço</th><th>Detalhes</th><th>Quant.</th><th>Valor</th><th>Desconto</th><th>Subtotal</th><th>Ação</th></tr></thead><tbody id="servico-tbody"></tbody></table></div></section>
 
             <section class="panel page-section">
                 <div class="panel-header page-header"><div><h3>Total e pagamento</h3><p class="page-subtitle">Atualize os totais e a forma de pagamento.</p></div></div>
@@ -542,7 +542,7 @@ Motivo: Permitir editar Venda concretizada; ao salvar uma Venda finalizada, o si
                     <div class="form-group"><label for="venda_observacoes">Observações para o cliente</label><textarea id="venda_observacoes" name="venda_observacoes" rows="6" class="form-control venda-observacoes">{{ venda.observacoes or '' }}</textarea></div>
                     <div class="form-group"><label for="venda_observacoes_internas">Observações internas</label><textarea id="venda_observacoes_internas" name="venda_observacoes_internas" rows="6" class="form-control venda-observacoes">{{ venda.observacoes_internas or '' }}</textarea></div>
                 </div>
-                <div class="form-actions"><a href="/vendas/{{ venda.id }}" class="btn-light">Cancelar</a><button type="submit" class="btn-primary-green">Salvar Alterações</button></div>
+                <div class="form-actions"><a href="/vendas/{{ venda.id }}" class="gf-action-secondary btn-light">Cancelar</a><button type="submit" class="gf-action-confirm btn-primary-green">Salvar Alterações</button></div>
             </section>
         </form>
 
@@ -583,8 +583,8 @@ Motivo: Permitir editar Venda concretizada; ao salvar uma Venda finalizada, o si
                 <div id="quick-cliente-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
                 </div>
             </div>
         </div>
@@ -624,8 +624,8 @@ Motivo: Permitir editar Venda concretizada; ao salvar uma Venda finalizada, o si
                 <div id="quick-responsavel-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalResponsavelRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarResponsavelRapidoGeral()">Salvar responsável</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalResponsavelRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarResponsavelRapidoGeral()">Salvar responsável</button>
                 </div>
             </div>
         </div>
@@ -675,7 +675,7 @@ Motivo: Permitir editar Venda concretizada; ao salvar uma Venda finalizada, o si
                     <td><input name="item_valor_unitario" type="text" value="${dados.valor_unitario || ""}" placeholder="0,00" class="form-control item-valor"></td>
                     <td><input name="item_desconto" type="text" value="${dados.desconto || ""}" placeholder="0,00" class="form-control item-desconto"></td>
                     <td><input name="item_subtotal" type="text" value="${dados.subtotal || ""}" placeholder="0,00" class="form-control item-subtotal" readonly></td>
-                    <td><button type="button" class="action-button delete" title="Remover ${tipoLabel}" aria-label="Remover ${tipoLabel}" onclick="removerLinha(this)">×</button></td>`;
+                    <td><button type="button" class="gf-action-danger action-button delete" title="Remover ${tipoLabel}" aria-label="Remover ${tipoLabel}" onclick="removerLinha(this)">×</button></td>`;
                 const selectDescricao = linha.querySelector(".item-descricao");
                 const inputValor = linha.querySelector(".item-valor");
                 selectDescricao.addEventListener("change", function() {
@@ -755,8 +755,8 @@ Motivo: Permitir editar Venda concretizada; ao salvar uma Venda finalizada, o si
                 <div id="quick-item-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalItemRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarItemRapidoGeral()">Salvar item</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalItemRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarItemRapidoGeral()">Salvar item</button>
                 </div>
             </div>
         </div>

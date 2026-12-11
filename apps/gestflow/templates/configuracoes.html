@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\configuracoes.html
-Último recode: 2026-08-27 23:12 (America/Bahia)
-Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de módulos, removendo o bloqueio visual e a reativação forçada do antigo Núcleo GestFlow.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -298,7 +298,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                                 <div class="vitrine-config-publica-actions">
                                     <a href="{{ url_for('vitrine') }}" class="btn-light">Central da Vitrine</a>
                                     {% if link_publico_vitrine %}
-                                        <a href="{{ link_publico_vitrine }}" target="_blank" rel="noopener" class="btn-dark">Ver vitrine</a>
+                                        <a href="{{ link_publico_vitrine }}" target="_blank" rel="noopener" class="gf-action-secondary btn-dark">Ver vitrine</a>
                                     {% endif %}
                                 </div>
                             </div>
@@ -931,9 +931,9 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                                         {% endif %}
                                     </div>
                                     {% if codigo_modulo_configuracao == 'vitrine' %}
-                                        <button type="button" class="btn-primary-green" data-vitrine-save-all>Salvar alterações</button>
+                                        <button type="button" class="gf-action-confirm btn-primary-green" data-vitrine-save-all>Salvar alterações</button>
                                     {% else %}
-                                        <button type="submit" class="btn-primary-green">Salvar {{ modulo_configuracao.nome }}</button>
+                                        <button type="submit" class="gf-action-confirm btn-primary-green">Salvar {{ modulo_configuracao.nome }}</button>
                                     {% endif %}
                                 </div>
                             </form>
@@ -944,7 +944,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                                 method="post"
                                 onsubmit="return confirm('Restaurar todas as configurações padrão de {{ modulo_configuracao.nome }}?');"
                             >
-                                <button type="submit" class="module-config-reset-button">Restaurar padrões deste módulo</button>
+                                <button type="submit" class="gf-action-danger module-config-reset-button">Restaurar padrões deste módulo</button>
                             </form>
                         </div>
                     </div>
@@ -955,7 +955,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                             <h3>Usuários e permissões</h3>
                             <p class="page-subtitle">Crie acessos separados, defina perfis e limite o que cada pessoa pode fazer.</p>
                         </div>
-                        <a href="{{ url_for('novo_usuario_configuracoes') }}" class="btn-primary-green">+ Novo usuário</a>
+                        <a href="{{ url_for('novo_usuario_configuracoes') }}" class="gf-action-start btn-primary-green">+ Novo usuário</a>
                     </div>
 
                     {% if erro %}
@@ -976,7 +976,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                             </select>
                             <input type="hidden" name="ordenar" value="{{ ordenar }}">
                             <input type="hidden" name="direcao" value="{{ direcao }}">
-                            <button type="submit" class="btn-dark">Buscar</button>
+                            <button type="submit" class="gf-action-secondary btn-dark">Buscar</button>
                             {% if busca %}
                                 <a href="{{ url_for('configuracoes') }}/usuarios" class="clear-search-link">Limpar</a>
                             {% endif %}
@@ -1017,7 +1017,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                                             <td>{{ usuario.ultimo_login|default('Nunca', true) }}</td>
                                             <td>
                                                 <div class="action-buttons">
-                                                    <a href="{{ url_for('editar_usuario_configuracoes', usuario_id=usuario.id) }}" class="btn-action btn-edit">Editar</a>
+                                                    <a href="{{ url_for('editar_usuario_configuracoes', usuario_id=usuario.id) }}" class="gf-action-secondary btn-action btn-edit">Editar</a>
                                                     {% if usuario.id != usuario_logado.id %}
                                                         <form method="post" action="{{ url_for('alterar_status_usuario_configuracoes', usuario_id=usuario.id) }}" style="display:inline;">
                                                             <input type="hidden" name="status" value="{{ 'inativo' if usuario.status == 'ativo' else 'ativo' }}">
@@ -1108,7 +1108,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                         </div>
 
                         <div class="form-actions">
-                            <button type="submit" class="btn-primary-green">Redefinir senha</button>
+                            <button type="submit" class="gf-action-secondary btn-primary-green">Redefinir senha</button>
                         </div>
                     </form>
 
@@ -1128,10 +1128,10 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                                 <p class="page-subtitle">Exemplo: mercadinho pode ficar só com produtos, vendas, PDV, estoque e financeiro. Manutenção pode usar orçamento, OS, fotos e acompanhamento.</p>
                             </div>
                             <div class="modules-toolbar-actions">
-                                <button type="button" class="btn-light" data-module-action="commerce">Mercadinho / Loja</button>
-                                <button type="button" class="btn-light" data-module-action="service">Serviços / Manutenção</button>
-                                <button type="button" class="btn-light" data-module-action="all">Marcar todos</button>
-                                <button type="button" class="btn-light" data-module-action="none">Limpar</button>
+                                <button type="button" class="gf-action-secondary btn-light" data-module-action="commerce">Mercadinho / Loja</button>
+                                <button type="button" class="gf-action-secondary btn-light" data-module-action="service">Serviços / Manutenção</button>
+                                <button type="button" class="gf-action-secondary btn-light" data-module-action="all">Marcar todos</button>
+                                <button type="button" class="gf-action-secondary btn-light" data-module-action="none">Limpar</button>
                             </div>
                         </div>
 
@@ -1141,7 +1141,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                                 <strong>Teste da primeira entrada — DEV</strong>
                                 <p class="page-subtitle">Refaz a anamnese e, ao concluir, inicia novamente o onboarding/tutorial da empresa atual. Nenhum cliente, venda, orçamento, estoque, financeiro ou outro dado operacional é apagado.</p>
                             </div>
-                            <button type="submit" form="refazer-anamnese-form" class="btn-dark" onclick="return confirm('Refazer a anamnese e o onboarding de teste desta empresa? Nenhum dado operacional será apagado.');">Testar primeira entrada completa</button>
+                            <button type="submit" form="refazer-anamnese-form" class="gf-action-secondary btn-dark" onclick="return confirm('Refazer a anamnese e o onboarding de teste desta empresa? Nenhum dado operacional será apagado.');">Testar primeira entrada completa</button>
                         </div>
                         {% endif %}
 
@@ -1213,7 +1213,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                         </div>
 
                         <div class="form-actions">
-                            <button type="submit" class="btn-primary-green">Salvar módulos</button>
+                            <button type="submit" class="gf-action-confirm btn-primary-green">Salvar módulos</button>
                         </div>
                     </form>
 
@@ -1287,7 +1287,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                         </div>
 
                         <div class="form-actions">
-                            <button type="submit" class="btn-primary-green">Salvar dados</button>
+                            <button type="submit" class="gf-action-confirm btn-primary-green">Salvar dados</button>
                         </div>
                     </form>
 
@@ -1327,7 +1327,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                         </div>
 
                         <div class="form-actions">
-                            <button type="submit" class="btn-primary-green">Salvar logo</button>
+                            <button type="submit" class="gf-action-confirm btn-primary-green">Salvar logo</button>
                         </div>
                     </form>
 
@@ -1337,7 +1337,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                             <h3>Empresas / Lojas</h3>
                             <p class="page-subtitle">Use futuramente para matriz, filial, oficina, balcão ou depósito.</p>
                         </div>
-                        <button type="button" class="btn-primary-green">+ Nova loja</button>
+                        <button type="button" class="gf-action-start btn-primary-green">+ Nova loja</button>
                     </div>
 
                     <div class="table-shell">
@@ -1460,7 +1460,7 @@ Motivo: Tornar Clientes, Orçamentos, Vendas e Financeiro opcionais na tela de m
                         </div>
 
                         <div class="form-actions">
-                            <button type="submit" class="btn-primary-green">Salvar configurações</button>
+                            <button type="submit" class="gf-action-confirm btn-primary-green">Salvar configurações</button>
                         </div>
                     </form>
                 {% endif %}

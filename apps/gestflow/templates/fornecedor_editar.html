@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\fornecedor_editar.html
-Último recode: 2026-08-21 06:43 (America/Bahia)
-Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, preservando o conteúdo funcional validado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -297,7 +297,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     <p class="page-subtitle">Atualize os dados principais do fornecedor selecionado.</p>
                 </div>
 
-                <a href="/fornecedores/{{ fornecedor.id }}" class="btn-dark">Cancelar edição</a>
+                <a href="/fornecedores/{{ fornecedor.id }}" class="gf-action-secondary btn-dark">Cancelar edição</a>
             </div>
         </section>
 
@@ -368,8 +368,8 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                 </div>
 
                 <div class="form-actions">
-                    <a href="/fornecedores/{{ fornecedor.id }}" class="btn-light">Cancelar</a>
-                    <button type="submit" class="btn-primary-green">Salvar Alterações</button>
+                    <a href="/fornecedores/{{ fornecedor.id }}" class="gf-action-secondary btn-light">Cancelar</a>
+                    <button type="submit" class="gf-action-confirm btn-primary-green">Salvar Alterações</button>
                 </div>
             </form>
         </section>

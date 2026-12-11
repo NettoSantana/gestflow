@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\venda_detalhe.html
-Último recode: 2026-08-28 12:04 (America/Bahia)
-Motivo: Manter o acesso à edição da Venda mesmo após a concretização; o backend fará reabertura controlada quando necessário.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -407,7 +407,7 @@ Motivo: Manter o acesso à edição da Venda mesmo após a concretização; o ba
                     <p class="page-subtitle">Visualize os dados principais, itens, totais e observações da venda.</p>
                 </div>
 
-                <a href="/vendas" class="btn-dark">Voltar para Vendas</a>
+                <a href="/vendas" class="gf-action-secondary btn-dark">Voltar para Vendas</a>
             </div>
         </section>
 
@@ -448,12 +448,12 @@ Motivo: Manter o acesso à edição da Venda mesmo após a concretização; o ba
                 </div>
 
                 <div class="sale-action-row">
-                    <a href="/vendas/{{ venda.id }}/editar" class="btn-primary-green" style="text-decoration:none;">Editar Venda</a>
+                    <a href="/vendas/{{ venda.id }}/editar" class="gf-action-secondary btn-primary-green" style="text-decoration:none;">Editar Venda</a>
 
                     <div class="sale-action-menu">
                         <button
                             type="button"
-                            class="gf-action-dialog-trigger"
+                            class="gf-action-secondary gf-action-dialog-trigger"
                             title="Mais ações da venda"
                             aria-label="Mais ações da venda"
                             aria-haspopup="dialog"
@@ -552,7 +552,7 @@ Motivo: Manter o acesso à edição da Venda mesmo após a concretização; o ba
             <div class="panel-header page-header">
                 <div>
                     <h3>Totais e observações</h3>
-                    <p class="page-subtitle">Resumo financeiro e informações complementares.</p><div class="gf-financial-kpis"><div><span>Previsto</span><strong>R$ {{ resumo_atividade.previsto_formatado }}</strong></div><div><span>Recebido</span><strong>R$ {{ resumo_atividade.recebido_formatado }}</strong></div><div><span>A receber</span><strong>R$ {{ resumo_atividade.a_receber_formatado }}</strong></div><div><span>Custos</span><strong>R$ {{ resumo_atividade.custos_formatado }}</strong></div><div><span>Resultado</span><strong>R$ {{ resumo_atividade.resultado_formatado }}</strong></div><div><span>Margem</span><strong>{{ resumo_atividade.margem_formatada }}%</strong></div></div>{% if atividade %}<p><a class="btn-light" href="/financeiro/atividades/{{ atividade.id }}">Ver atividade financeira</a></p>{% endif %}
+                    <p class="page-subtitle">Resumo financeiro e informações complementares.</p><div class="gf-financial-kpis"><div><span>Previsto</span><strong>R$ {{ resumo_atividade.previsto_formatado }}</strong></div><div><span>Recebido</span><strong>R$ {{ resumo_atividade.recebido_formatado }}</strong></div><div><span>A receber</span><strong>R$ {{ resumo_atividade.a_receber_formatado }}</strong></div><div><span>Custos</span><strong>R$ {{ resumo_atividade.custos_formatado }}</strong></div><div><span>Resultado</span><strong>R$ {{ resumo_atividade.resultado_formatado }}</strong></div><div><span>Margem</span><strong>{{ resumo_atividade.margem_formatada }}%</strong></div></div>{% if atividade %}<p><a class="gf-action-secondary btn-light" href="/financeiro/atividades/{{ atividade.id }}">Ver atividade financeira</a></p>{% endif %}
                 </div>
             </div>
 

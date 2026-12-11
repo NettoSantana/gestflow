@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\emprestimo_parcelas.html
-Último recode: 2026-08-22 00:35 (America/Bahia)
-Motivo: Vincular explicitamente a tabela principal ao componente padronizado de Busca avançada, Colunas e Mais ações no mesmo padrão de Orçamentos.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -35,7 +35,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
             <label><span>Situação</span><select name="status"><option value="">Todas</option>{% for item in status_parcelas %}<option value="{{ item.codigo }}" {% if filtro_status == item.codigo %}selected{% endif %}>{{ item.nome }}</option>{% endfor %}</select></label>
             <label><span>Data inicial</span><input type="date" name="data_inicio" value="{{ data_inicio }}"></label>
             <label><span>Data final</span><input type="date" name="data_fim" value="{{ data_fim }}"></label>
-            <div class="loan-filter-actions gf-filter-actions"><button class="btn-primary-green" type="submit">Filtrar</button><a class="btn-light" href="/emprestimos/parcelas">Limpar</a></div>
+            <div class="loan-filter-actions gf-filter-actions"><button class="gf-action-secondary btn-primary-green" type="submit">Filtrar</button><a class="gf-action-secondary btn-light" href="/emprestimos/parcelas">Limpar</a></div>
         </form>
         <section class="loan-panel gf-list-panel">
             <div class="loan-table-wrap gf-table-shell">
@@ -53,7 +53,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                         <td>R$ {{ item.valor_pago }}</td>
                         <td>R$ {{ item.saldo_parcela }}</td>
                         <td><span class="loan-status {{ item.status }}">{{ item.status|title }}</span></td>
-                        <td>{% if item.status not in ['paga','cancelada'] %}<form class="loan-inline-payment" method="post" action="/emprestimos/parcelas/{{ item.id }}/baixar"><input name="valor_pago" value="{{ item.saldo_parcela }}"><input type="date" name="data_pagamento"><button class="loan-link-button primary" type="submit">Baixar</button></form>{% else %}-{% endif %}</td>
+                        <td>{% if item.status not in ['paga','cancelada'] %}<form class="loan-inline-payment" method="post" action="/emprestimos/parcelas/{{ item.id }}/baixar"><input name="valor_pago" value="{{ item.saldo_parcela }}"><input type="date" name="data_pagamento"><button class="gf-action-confirm loan-link-button primary" type="submit">Baixar</button></form>{% else %}-{% endif %}</td>
                     </tr>
                     {% else %}<tr><td colspan="10" class="loan-empty">Nenhuma parcela encontrada.</td></tr>{% endfor %}
                     </tbody>

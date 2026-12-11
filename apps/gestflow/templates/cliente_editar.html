@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\cliente_editar.html
-Último recode: 2026-08-21 06:43 (America/Bahia)
-Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, preservando o conteúdo funcional validado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -363,7 +363,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     <p class="page-subtitle">Atualize os dados principais do cliente selecionado.</p>
                 </div>
 
-                <a href="/clientes/{{ cliente.id }}" class="btn-dark">Cancelar edição</a>
+                <a href="/clientes/{{ cliente.id }}" class="gf-action-secondary btn-dark">Cancelar edição</a>
             </div>
         </section>
 
@@ -388,7 +388,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                         <label for="cliente_documento">CPF/CNPJ</label>
                         <div class="cnpj-lookup-row">
                             <input id="cliente_documento" name="cliente_documento" data-cliente-id="{{ cliente.id }}" type="text" value="{{ cliente.documento or '' }}" placeholder="Ex: 00.000.000/0000-00" class="form-control" maxlength="18" autocomplete="off">
-                            <button id="btn_consultar_cnpj" type="button" class="btn-cnpj-lookup">Buscar CNPJ</button>
+                            <button id="btn_consultar_cnpj" type="button" class="gf-action-secondary btn-cnpj-lookup">Buscar CNPJ</button>
                         </div>
                         <div id="cliente_cnpj_status" class="cnpj-lookup-status" role="status" aria-live="polite"></div>
                     </div>
@@ -419,8 +419,8 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                 </div>
 
                 <div class="form-actions">
-                    <a href="/clientes/{{ cliente.id }}" class="btn-light">Cancelar</a>
-                    <button type="submit" class="btn-primary-green">Salvar Alterações</button>
+                    <a href="/clientes/{{ cliente.id }}" class="gf-action-secondary btn-light">Cancelar</a>
+                    <button type="submit" class="gf-action-confirm btn-primary-green">Salvar Alterações</button>
                 </div>
             </form>
         </section>

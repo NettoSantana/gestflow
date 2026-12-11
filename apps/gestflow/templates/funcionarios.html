@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\funcionarios.html
-Último recode: 2026-08-22 00:35 (America/Bahia)
-Motivo: Vincular explicitamente a tabela principal ao componente padronizado de Busca avançada, Colunas e Mais ações no mesmo padrão de Orçamentos.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -270,7 +270,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     <p class="page-subtitle">Controle os dados dos funcionários, contatos, cargos e status de cadastro do GESTFLOW.</p>
                 </div>
 
-                <a href="#form-novo-funcionario" class="btn-primary-green">+ Novo Funcionário</a>
+                <a href="#form-novo-funcionario" class="gf-action-start btn-primary-green">+ Novo Funcionário</a>
             </div>
         </section>
 
@@ -430,8 +430,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 </div>
 
                 <div class="form-actions">
-                    <button type="reset" class="btn-light">Cancelar</button>
-                    <button type="submit" class="btn-primary-green">Salvar Funcionário</button>
+                    <button type="reset" class="gf-action-secondary btn-light">Cancelar</button>
+                    <button type="submit" class="gf-action-confirm btn-primary-green">Salvar Funcionário</button>
                 </div>
             </form>
         </section>
@@ -446,7 +446,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
 
                 <div class="client-toolbar gf-module-actions">
                     <div class="more-actions-wrap">
-                        <button type="button" class="btn-light" onclick="alternarMenuFuncionarios()">⚙ Mais ações</button>
+                        <button type="button" class="gf-action-secondary btn-light" onclick="alternarMenuFuncionarios()">⚙ Mais ações</button>
                         <div id="funcionarios-more-actions" class="more-actions-menu">
                             <button type="button" onclick="abrirImportacaoFuncionarios()">⬆ Importar de uma planilha</button>
                             <a href="/funcionarios/modelo">⬇ Baixar modelo</a>
@@ -473,7 +473,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                         <option value="100" {% if por_pagina == 100 %}selected{% endif %}>100 por página</option>
                     </select>
 
-                    <button type="submit" class="btn-dark">Buscar</button>
+                    <button type="submit" class="gf-action-secondary btn-dark">Buscar</button>
 
                     {% if busca %}
                         <a href="{{ url_for('funcionarios', por_pagina=por_pagina, ordenar=ordenar, direcao=direcao) }}" class="clear-search-link">Limpar</a>
@@ -563,11 +563,11 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                                     </td>
                                     <td>
                                         <div class="action-buttons">
-                                            <a href="/funcionarios/{{ funcionario.id }}" title="Ver funcionário" aria-label="Ver funcionário" class="action-button view">🔍</a>
-                                            <a href="/funcionarios/{{ funcionario.id }}/editar" title="Editar funcionário" aria-label="Editar funcionário" class="action-button edit">✎</a>
-                                            <a href="/whatsapp/pdf/funcionario/{{ funcionario.id }}" title="Enviar PDF pelo WhatsApp" aria-label="Enviar PDF pelo WhatsApp" class="action-button" style="background:#128c7e;color:#fff;text-decoration:none;">📲</a>
+                                            <a href="/funcionarios/{{ funcionario.id }}" title="Ver funcionário" aria-label="Ver funcionário" class="gf-action-secondary action-button view">🔍</a>
+                                            <a href="/funcionarios/{{ funcionario.id }}/editar" title="Editar funcionário" aria-label="Editar funcionário" class="gf-action-secondary action-button edit">✎</a>
+                                            <a href="/whatsapp/pdf/funcionario/{{ funcionario.id }}" title="Enviar PDF pelo WhatsApp" aria-label="Enviar PDF pelo WhatsApp" class="gf-action-secondary action-button" style="background:#128c7e;color:#fff;text-decoration:none;">📲</a>
                                             <form action="/funcionarios/{{ funcionario.id }}/excluir" method="post" onsubmit="return confirm('Tem certeza que deseja excluir este funcionário?');" class="action-form">
-                                                <button type="submit" title="Excluir funcionário" aria-label="Excluir funcionário" class="action-button delete">×</button>
+                                                <button type="submit" title="Excluir funcionário" aria-label="Excluir funcionário" class="gf-action-danger action-button delete">×</button>
                                             </form>
                                         </div>
                                     </td>

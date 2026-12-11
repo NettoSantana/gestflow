@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\agendamentos.html
-Último recode: 2026-08-22 00:35 (America/Bahia)
-Motivo: Remover a inclusão inativa do componente tabular de Busca avançada/Colunas em tela que não possui tabela de listagem.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -40,8 +40,8 @@ Motivo: Remover a inclusão inativa do componente tabular de Busca avançada/Col
                 <p class="page-subtitle">O horário final é calculado pela duração cadastrada no serviço. O sistema reserva todo o período e impede conflito do profissional.</p>
             </div>
             <div class="attendance-toolbar">
-                {% if link_vitrine_publica %}<a class="btn-primary-green" href="{{ link_vitrine_publica }}" target="_blank">Abrir Vitrine Online</a>{% endif %}
-                <a class="btn-light" href="{{ link_agendamento_publico }}" target="_blank">Abrir agenda direta</a>
+                {% if link_vitrine_publica %}<a class="gf-action-secondary btn-primary-green" href="{{ link_vitrine_publica }}" target="_blank">Abrir Vitrine Online</a>{% endif %}
+                <a class="gf-action-secondary btn-light" href="{{ link_agendamento_publico }}" target="_blank">Abrir agenda direta</a>
             </div>
         </div>
 
@@ -51,19 +51,19 @@ Motivo: Remover a inclusão inativa do componente tabular de Busca avançada/Col
                 {% if link_vitrine_publica %}
                     <div class="public-link-row">
                         <input id="publicVitrineLink" class="public-link-input" value="{{ link_vitrine_publica }}" readonly>
-                        <button type="button" class="btn-dark" onclick="copiarLink('publicVitrineLink','Link da vitrine copiado.')">Copiar</button>
+                        <button type="button" class="gf-action-secondary btn-dark" onclick="copiarLink('publicVitrineLink','Link da vitrine copiado.')">Copiar</button>
                     </div>
                     <p>O cliente vê serviços, preços, imagens e duração antes de clicar em “Agendar este serviço”.</p>
                 {% else %}
                     <p>Publique a Vitrine Online e defina o endereço público para gerar este link.</p>
-                    <a class="btn-dark" href="/vitrine">Configurar vitrine</a>
+                    <a class="gf-action-secondary btn-dark" href="/vitrine">Configurar vitrine</a>
                 {% endif %}
             </div>
             <div class="share-card secondary">
                 <strong>Link direto da agenda</strong>
                 <div class="public-link-row">
                     <input id="publicAgendaLink" class="public-link-input" value="{{ link_agendamento_publico }}" readonly>
-                    <button type="button" class="btn-dark" onclick="copiarLink('publicAgendaLink','Link da agenda copiado.')">Copiar</button>
+                    <button type="button" class="gf-action-secondary btn-dark" onclick="copiarLink('publicAgendaLink','Link da agenda copiado.')">Copiar</button>
                 </div>
                 <p>Permanece disponível para marcação rápida, sem passar pela vitrine.</p>
             </div>
@@ -116,7 +116,7 @@ Motivo: Remover a inclusão inativa do componente tabular de Busca avançada/Col
                                     {% if status_avaliacao != 'agendada' %}<option value="{{ status_avaliacao }}" {% if solicitacao.status == status_avaliacao %}selected{% endif %}>{{ status_avaliacao|replace('_',' ') }}</option>{% endif %}
                                 {% endfor %}
                             </select>
-                            <button class="btn-small light" type="submit">Atualizar situação</button>
+                            <button class="gf-action-confirm btn-small light" type="submit">Atualizar situação</button>
                         </form>
                         <form class="evaluation-form" method="post" action="/agendamentos/avaliacoes/{{ solicitacao.id }}/agendar">
                             <div class="evaluation-form-grid">
@@ -128,7 +128,7 @@ Motivo: Remover a inclusão inativa do componente tabular de Busca avançada/Col
                                 <div class="form-group"><label>Horário inicial *</label><input class="form-control" type="time" name="hora_inicio" required></div>
                             </div>
                             <div class="form-group"><label>Observações para o atendimento</label><textarea class="form-control" name="observacoes" rows="3">{{ solicitacao.observacoes_cliente or '' }}</textarea></div>
-                            <div class="form-actions"><button class="btn-primary-green" type="submit">Definir valor e transformar em agendamento</button></div>
+                            <div class="form-actions"><button class="gf-action-confirm btn-primary-green" type="submit">Definir valor e transformar em agendamento</button></div>
                         </form>
                     {% elif solicitacao.agendamento_id %}
                         <div class="schedule-alert success">Transformada no agendamento #{{ solicitacao.agendamento_id }} — {{ solicitacao.data_agendamento }} às {{ solicitacao.hora_inicio }}.</div>
@@ -179,8 +179,8 @@ Motivo: Remover a inclusão inativa do componente tabular de Busca avançada/Col
                     <div class="form-group"><label>Observações</label><textarea class="form-control" name="observacoes" style="height:96px;padding-top:12px;">{{ agendamento_edicao.observacoes if agendamento_edicao else '' }}</textarea></div>
                 </div>
                 <div class="form-actions">
-                    {% if agendamento_edicao %}<a href="/agendamentos" class="btn-light">Cancelar edição</a>{% endif %}
-                    <button class="btn-primary-green" type="submit">{{ 'Salvar edição' if agendamento_edicao else 'Salvar agendamento' }}</button>
+                    {% if agendamento_edicao %}<a href="/agendamentos" class="gf-action-secondary btn-light">Cancelar edição</a>{% endif %}
+                    <button class="gf-action-confirm btn-primary-green" type="submit">{{ 'Salvar edição' if agendamento_edicao else 'Salvar agendamento' }}</button>
                 </div>
             </form>
         </div>
@@ -196,7 +196,7 @@ Motivo: Remover a inclusão inativa do componente tabular de Busca avançada/Col
                 <div class="form-group"><label>De</label><input class="form-control" type="date" name="data_inicio" value="{{ data_inicio }}"></div>
                 <div class="form-group"><label>Até</label><input class="form-control" type="date" name="data_fim" value="{{ data_fim }}"></div>
                 <div class="form-group"><label>Status</label><select class="form-control" name="status"><option value="">Todos</option>{% for status in status_opcoes %}<option value="{{ status }}" {% if status_filtro == status %}selected{% endif %}>{{ status.replace('_',' ')|capitalize }}</option>{% endfor %}</select></div>
-                <button class="btn-dark" type="submit">Filtrar</button>
+                <button class="gf-action-secondary btn-dark" type="submit">Filtrar</button>
             </form>
             <div class="attendance-stats">
                 <div class="attendance-stat"><span>Total no filtro</span><strong>{{ agendamentos|length }}</strong></div>
@@ -224,11 +224,11 @@ Motivo: Remover a inclusão inativa do componente tabular de Busca avançada/Col
                         {% if item.cliente_telefone %}<div class="schedule-meta">WhatsApp: {{ item.cliente_telefone }}</div>{% endif %}
                         {% if item.observacoes %}<p class="page-subtitle">{{ item.observacoes }}</p>{% endif %}
                         <div class="schedule-actions">
-                            <a class="btn-small light" href="/agendamentos?editar_id={{ item.id }}&data_inicio={{ data_inicio }}&data_fim={{ data_fim }}">Editar</a>
-                            <a class="btn-small" style="background:#128c7e;color:#fff;text-decoration:none;" href="/whatsapp/pdf/agendamento/{{ item.id }}">📲 Enviar PDF</a>
-                            <form class="mini-form" method="post" action="/agendamentos/{{ item.id }}/status"><select name="status">{% for status in status_opcoes %}<option value="{{ status }}" {% if item.status == status %}selected{% endif %}>{{ status.replace('_',' ') }}</option>{% endfor %}</select><button class="btn-small dark" type="submit">Atualizar</button></form>
-                            {% if not item.venda_id %}<form method="post" action="/agendamentos/{{ item.id }}/gerar-venda"><button class="btn-small dark" type="submit">Gerar venda</button></form>{% else %}<a class="btn-small light" href="/vendas/{{ item.venda_id }}">Ver venda</a>{% endif %}
-                            <form method="post" action="/agendamentos/{{ item.id }}/excluir" onsubmit="return confirm('Excluir este agendamento?');"><button class="btn-small red" type="submit">Excluir</button></form>
+                            <a class="gf-action-secondary btn-small light" href="/agendamentos?editar_id={{ item.id }}&data_inicio={{ data_inicio }}&data_fim={{ data_fim }}">Editar</a>
+                            <a class="gf-action-secondary btn-small" style="background:#128c7e;color:#fff;text-decoration:none;" href="/whatsapp/pdf/agendamento/{{ item.id }}">📲 Enviar PDF</a>
+                            <form class="mini-form" method="post" action="/agendamentos/{{ item.id }}/status"><select name="status">{% for status in status_opcoes %}<option value="{{ status }}" {% if item.status == status %}selected{% endif %}>{{ status.replace('_',' ') }}</option>{% endfor %}</select><button class="gf-action-secondary btn-small dark" type="submit">Atualizar</button></form>
+                            {% if not item.venda_id %}<form method="post" action="/agendamentos/{{ item.id }}/gerar-venda"><button class="gf-action-start btn-small dark" type="submit">Gerar venda</button></form>{% else %}<a class="gf-action-secondary btn-small light" href="/vendas/{{ item.venda_id }}">Ver venda</a>{% endif %}
+                            <form method="post" action="/agendamentos/{{ item.id }}/excluir" onsubmit="return confirm('Excluir este agendamento?');"><button class="gf-action-danger btn-small red" type="submit">Excluir</button></form>
                         </div>
                     </article>
                     {% endfor %}

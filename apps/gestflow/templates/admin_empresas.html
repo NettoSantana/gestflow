@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\admin_empresas.html
-Último recode: 2026-11-14 06:47:08 (America/Bahia)
-Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -514,7 +514,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                 </div>
 
                 <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                    <a href="/admin/indicacoes" class="btn-primary-green">Indicações</a>
+                    <a href="/admin/indicacoes" class="gf-action-secondary btn-primary-green">Indicações</a>
                     <span class="badge-info">Mercado Pago: {{ 'Configurado' if mercado_pago_configurado else 'Pendente' }}</span>
                     {% if mercado_pago_modo_teste %}<span class="badge-info">Modo teste</span>{% endif %}
                 </div>
@@ -538,9 +538,9 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                         </div>
                         <div class="client-toolbar">
                             <form action="/admin/pagamentos/{{ cobranca.id }}/consultar" method="post">
-                                <button type="submit" class="btn-light">Consultar status</button>
+                                <button type="submit" class="gf-action-secondary btn-light">Consultar status</button>
                             </form>
-                            {% if cobranca.ticket_url %}<a href="{{ cobranca.ticket_url }}" target="_blank" rel="noopener" class="btn-primary-green">Abrir pagamento</a>{% endif %}
+                            {% if cobranca.ticket_url %}<a href="{{ cobranca.ticket_url }}" target="_blank" rel="noopener" class="gf-action-start btn-primary-green">Abrir pagamento</a>{% endif %}
                         </div>
                     </div>
                     <div class="saas-charge-grid">
@@ -555,7 +555,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                             <label for="pixCopiaCola" style="font-weight:900;display:block;margin-bottom:6px;">PIX copia e cola</label>
                             <textarea id="pixCopiaCola" class="form-control saas-pix-code" readonly>{{ cobranca.qr_code or '' }}</textarea>
                             <div class="form-actions" style="margin-top:10px;">
-                                <button type="button" class="btn-dark" onclick="copiarPixGestFlow()">Copiar PIX</button>
+                                <button type="button" class="gf-action-secondary btn-dark" onclick="copiarPixGestFlow()">Copiar PIX</button>
                                 <span class="badge-info">Order {{ cobranca.mp_order_id or '-' }}</span>
                             </div>
                         </div>
@@ -579,7 +579,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                         <label for="usuario_admin_senha">Senha inicial *</label>
                         <div style="display: flex; gap: 8px;">
                             <input id="usuario_admin_senha" name="usuario_admin_senha" type="text" value="{{ formulario.admin_senha }}" placeholder="Clique em Gerar senha" autocomplete="new-password" class="form-control">
-                            <button type="button" class="btn-light" onclick="gerarSenhaGestFlow()" style="white-space: nowrap;">Gerar senha</button>
+                            <button type="button" class="gf-action-secondary btn-light" onclick="gerarSenhaGestFlow()" style="white-space: nowrap;">Gerar senha</button>
                         </div>
                         <small style="display:block; margin-top:6px; color:#64748b; font-weight:700;">A nova senha não usa símbolos para evitar erro de cópia.</small>
                     </div>
@@ -605,8 +605,8 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                 </div>
 
                 <div class="form-actions">
-                    <button type="reset" class="btn-light">Limpar</button>
-                    <button type="submit" class="btn-primary-green">Criar/Atualizar acesso</button>
+                    <button type="reset" class="gf-action-secondary btn-light">Limpar</button>
+                    <button type="submit" class="gf-action-confirm btn-primary-green">Criar/Atualizar acesso</button>
                 </div>
             </form>
         </section>
@@ -627,7 +627,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                     </select>
                     <input type="hidden" name="ordenar" value="{{ ordenar }}">
                     <input type="hidden" name="direcao" value="{{ direcao }}">
-                    <button type="submit" class="btn-dark">Buscar</button>
+                    <button type="submit" class="gf-action-secondary btn-dark">Buscar</button>
                     {% if busca %}<a href="{{ url_for('admin_empresas', por_pagina=por_pagina, ordenar=ordenar, direcao=direcao) }}" class="clear-search-link">Limpar</a>{% endif %}
                 </form>
             </div>
@@ -704,7 +704,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                                                     <option value="bloqueado" {% if empresa.status == "bloqueado" %}selected{% endif %}>Bloqueado</option>
                                                     <option value="cancelado" {% if empresa.status == "cancelado" %}selected{% endif %}>Cancelado</option>
                                                 </select>
-                                                <button type="submit" class="btn-light">Salvar</button>
+                                                <button type="submit" class="gf-action-confirm btn-light">Salvar</button>
                                             </form>
 
                                             {% if empresa.id != usuario_logado.empresa_id %}
@@ -730,24 +730,24 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                                                                 <label>Tolerância
                                                                     <input type="number" min="0" max="30" name="tolerancia_dias" class="form-control" value="{{ empresa.assinatura_tolerancia_dias }}">
                                                                 </label>
-                                                                <button type="submit" class="btn-light">Salvar assinatura</button>
+                                                                <button type="submit" class="gf-action-confirm btn-light">Salvar assinatura</button>
                                                             </div>
                                                         </form>
                                                         <form action="/admin/empresas/{{ empresa.id }}/cobranca-pix" method="post" class="saas-row">
                                                             <input type="hidden" name="valor_mensal" value="{{ empresa.assinatura_valor_mensal or '' }}">
-                                                            <button type="submit" class="btn-primary-green" {% if not mercado_pago_configurado %}disabled title="Configure MERCADO_PAGO_ACCESS_TOKEN no Railway"{% endif %}>Gerar PIX</button>
+                                                            <button type="submit" class="gf-action-start btn-primary-green" {% if not mercado_pago_configurado %}disabled title="Configure MERCADO_PAGO_ACCESS_TOKEN no Railway"{% endif %}>Gerar PIX</button>
                                                         </form>
                                                         <div class="saas-row">
                                                             <form action="/admin/empresas/{{ empresa.id }}/assinatura" method="post"><input type="hidden" name="acao" value="liberar_7"><button type="submit" class="btn-light">Liberar 7 dias</button></form>
                                                             <form action="/admin/empresas/{{ empresa.id }}/assinatura" method="post"><input type="hidden" name="acao" value="liberar_30"><button type="submit" class="btn-light">Liberar 30 dias</button></form>
-                                                            <form action="/admin/empresas/{{ empresa.id }}/assinatura" method="post"><input type="hidden" name="acao" value="reativar"><button type="submit" class="btn-light">Reativar</button></form>
-                                                            <form action="/admin/empresas/{{ empresa.id }}/assinatura" method="post" onsubmit="return confirm('Bloquear o acesso desta empresa por assinatura?');"><input type="hidden" name="acao" value="bloquear"><button type="submit" class="btn-danger-light">Bloquear</button></form>
+                                                            <form action="/admin/empresas/{{ empresa.id }}/assinatura" method="post"><input type="hidden" name="acao" value="reativar"><button type="submit" class="gf-action-confirm btn-light">Reativar</button></form>
+                                                            <form action="/admin/empresas/{{ empresa.id }}/assinatura" method="post" onsubmit="return confirm('Bloquear o acesso desta empresa por assinatura?');"><input type="hidden" name="acao" value="bloquear"><button type="submit" class="gf-action-danger btn-danger-light">Bloquear</button></form>
                                                         </div>
                                                     </div>
                                                 </details>
 
                                                 <form action="/admin/empresas/{{ empresa.id }}/excluir" method="post" class="admin-delete-form" onsubmit="return confirm('Tem certeza que deseja excluir este acesso/cliente? Esta ação apagará usuários, lojas e dados vinculados a esta empresa e não poderá ser desfeita.');">
-                                                    <button type="submit" class="btn-danger-light">Excluir</button>
+                                                    <button type="submit" class="gf-action-danger btn-danger-light">Excluir</button>
                                                 </form>
                                             {% endif %}
                                         </div>

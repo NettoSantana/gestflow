@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\servico_editar.html
-Último recode: 2026-08-21 06:43 (America/Bahia)
-Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, preservando o conteúdo funcional validado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -278,7 +278,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     <p class="page-subtitle">Atualize os dados principais do serviço selecionado.</p>
                 </div>
 
-                <a href="/servicos/{{ servico.id }}" class="btn-dark">Cancelar edição</a>
+                <a href="/servicos/{{ servico.id }}" class="gf-action-secondary btn-dark">Cancelar edição</a>
             </div>
         </section>
 
@@ -378,15 +378,15 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     </div>
 
                     <div id="questionBuilderEditar" class="question-builder {% if servico.tipo_contratacao == 'a_combinar' %}visible{% endif %}">
-                        <div class="question-builder-header"><div><strong>Perguntas para avaliação</strong><small class="contract-help">Adicione, edite, remova e ordene as perguntas.</small></div><button type="button" class="btn-dark" onclick="adicionarPerguntaServicoEditar()">+ Adicionar pergunta</button></div>
+                        <div class="question-builder-header"><div><strong>Perguntas para avaliação</strong><small class="contract-help">Adicione, edite, remova e ordene as perguntas.</small></div><button type="button" class="gf-action-secondary btn-dark" onclick="adicionarPerguntaServicoEditar()">+ Adicionar pergunta</button></div>
                         <div id="questionListEditar" class="question-list"></div>
                         <input type="hidden" id="servico_perguntas_json" name="servico_perguntas_json" value="[]">
                     </div>
                 </div>
 
                 <div class="form-actions">
-                    <a href="/servicos/{{ servico.id }}" class="btn-light">Cancelar</a>
-                    <button type="submit" class="btn-primary-green">Salvar Alterações</button>
+                    <a href="/servicos/{{ servico.id }}" class="gf-action-secondary btn-light">Cancelar</a>
+                    <button type="submit" class="gf-action-confirm btn-primary-green">Salvar Alterações</button>
                 </div>
             </form>
         </section>

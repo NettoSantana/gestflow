@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\servicos.html
-Último recode: 2026-08-22 00:35 (America/Bahia)
-Motivo: Vincular explicitamente a tabela principal ao componente padronizado de Busca avançada, Colunas e Mais ações no mesmo padrão de Orçamentos.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -266,7 +266,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     <p class="page-subtitle">Controle os serviços, valores e a duração que será usada para reservar horários na agenda e na Vitrine Online.</p>
                 </div>
 
-                <a href="#form-novo-servico" class="btn-primary-green">+ Novo Serviço</a>
+                <a href="#form-novo-servico" class="gf-action-start btn-primary-green">+ Novo Serviço</a>
             </div>
         </section>
 
@@ -398,7 +398,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     <div id="questionBuilderNovo" class="question-builder">
                         <div class="question-builder-header">
                             <div><strong>Perguntas para avaliação</strong><small class="contract-help">Defina o que o cliente precisa responder para você calcular o valor.</small></div>
-                            <button type="button" class="btn-dark" onclick="adicionarPerguntaServicoNovo()">+ Adicionar pergunta</button>
+                            <button type="button" class="gf-action-secondary btn-dark" onclick="adicionarPerguntaServicoNovo()">+ Adicionar pergunta</button>
                         </div>
                         <div id="questionListNovo" class="question-list"></div>
                         <input type="hidden" id="servico_perguntas_json" name="servico_perguntas_json" value="[]">
@@ -406,8 +406,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 </div>
 
                 <div class="form-actions">
-                    <button type="reset" class="btn-light">Cancelar</button>
-                    <button type="submit" class="btn-primary-green">Salvar Serviço</button>
+                    <button type="reset" class="gf-action-secondary btn-light">Cancelar</button>
+                    <button type="submit" class="gf-action-confirm btn-primary-green">Salvar Serviço</button>
                 </div>
             </form>
         </section>
@@ -422,7 +422,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
 
                 <div class="client-toolbar">
                     <div class="more-actions-wrap">
-                        <button type="button" class="btn-light" onclick="alternarMenuServicos()">⚙ Mais ações</button>
+                        <button type="button" class="gf-action-secondary btn-light" onclick="alternarMenuServicos()">⚙ Mais ações</button>
                         <div id="servicos-more-actions" class="more-actions-menu">
                             <button type="button" onclick="abrirImportacaoServicos()">⬆ Importar de uma planilha</button>
                             <a href="/servicos/modelo">⬇ Baixar modelo</a>
@@ -449,7 +449,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                         <option value="100" {% if por_pagina == 100 %}selected{% endif %}>100 por página</option>
                     </select>
 
-                    <button type="submit" class="btn-dark">Buscar</button>
+                    <button type="submit" class="gf-action-secondary btn-dark">Buscar</button>
 
                     {% if busca %}
                         <a href="{{ url_for('servicos', por_pagina=por_pagina, ordenar=ordenar, direcao=direcao) }}" class="clear-search-link">Limpar</a>
@@ -534,10 +534,10 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                                     </td>
                                     <td>
                                         <div class="action-buttons">
-                                            <a href="/servicos/{{ servico.id }}" title="Ver serviço" aria-label="Ver serviço" class="action-button view">🔍</a>
-                                            <a href="/servicos/{{ servico.id }}/editar" title="Editar serviço" aria-label="Editar serviço" class="action-button edit">✎</a>
+                                            <a href="/servicos/{{ servico.id }}" title="Ver serviço" aria-label="Ver serviço" class="gf-action-secondary action-button view">🔍</a>
+                                            <a href="/servicos/{{ servico.id }}/editar" title="Editar serviço" aria-label="Editar serviço" class="gf-action-secondary action-button edit">✎</a>
                                             <form action="/servicos/{{ servico.id }}/excluir" method="post" onsubmit="return confirm('Tem certeza que deseja excluir este serviço?');" class="action-form">
-                                                <button type="submit" title="Excluir serviço" aria-label="Excluir serviço" class="action-button delete">×</button>
+                                                <button type="submit" title="Excluir serviço" aria-label="Excluir serviço" class="gf-action-danger action-button delete">×</button>
                                             </form>
                                         </div>
                                     </td>

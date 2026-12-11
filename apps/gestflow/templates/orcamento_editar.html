@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\orcamento_editar.html
-Último recode: 2026-11-14 06:47:08 (America/Bahia)
-Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -400,7 +400,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                     <p class="page-subtitle">Atualize os dados gerais, produtos, serviços, descontos e totais do orçamento.</p>
                 </div>
 
-                <a href="/orcamentos/{{ orcamento.id }}" class="btn-dark">Cancelar edição</a>
+                <a href="/orcamentos/{{ orcamento.id }}" class="gf-action-secondary btn-dark">Cancelar edição</a>
             </div>
         </section>
 
@@ -502,7 +502,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                             <h3>Apresentação ao cliente</h3>
                             <p class="page-subtitle">Defina o que será impresso. A composição interna de produtos e serviços continuará salva separadamente.</p>
                         </div>
-                        <button type="button" class="btn-primary-green" onclick="adicionarItemApresentacao()">+ Linha comercial</button>
+                        <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarItemApresentacao()">+ Linha comercial</button>
                     </div>
 
                     <div class="form-grid">
@@ -537,7 +537,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                             <div><span>Lucro líquido estimado</span><strong id="gerador-lucro-estimado">R$ {{ dados_gerador.lucro_liquido_estimado|default(dados_gerador.lucro_estimado|default('0')) }}</strong></div>
                             <div><span>Margem líquida estimada</span><strong id="gerador-margem-estimada">{{ dados_gerador.margem_liquida_estimada|default(dados_gerador.margem_estimado|default('0')) }}%</strong></div>
                         </div>
-                        <div class="form-actions"><a href="/orcamentos/{{ orcamento.id }}/gerador/revisao" class="btn-dark">Editar dados completos do Gerador</a></div>
+                        <div class="form-actions"><a href="/orcamentos/{{ orcamento.id }}/gerador/revisao" class="gf-action-secondary btn-dark">Editar dados completos do Gerador</a></div>
                     {% endif %}
                 </section>
 
@@ -550,7 +550,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                     </div>
 
                     <div class="client-actions">
-                        <button type="button" class="btn-primary-green" onclick="adicionarItem('servico')">+ Adicionar serviço</button>
+                        <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarItem('servico')">+ Adicionar serviço</button>
                     </div>
 
                     <div class="table-shell">
@@ -579,7 +579,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                     </div>
 
                     <div class="client-actions">
-                        <button type="button" class="btn-primary-green" onclick="adicionarItem('produto')">+ Adicionar produto</button>
+                        <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarItem('produto')">+ Adicionar produto</button>
                     </div>
 
                     <div class="table-shell">
@@ -633,8 +633,8 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                 </div>
 
                 <div class="form-actions">
-                    <a href="/orcamentos/{{ orcamento.id }}" class="btn-light">Cancelar</a>
-                    <button type="submit" class="btn-primary-green">Salvar Alterações</button>
+                    <a href="/orcamentos/{{ orcamento.id }}" class="gf-action-secondary btn-light">Cancelar</a>
+                    <button type="submit" class="gf-action-confirm btn-primary-green">Salvar Alterações</button>
                 </div>
             </section>
         </form>
@@ -677,8 +677,8 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                 <div id="quick-item-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalItemRapido()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarItemRapido()">Salvar item</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalItemRapido()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarItemRapido()">Salvar item</button>
                 </div>
             </div>
         </div>
@@ -721,8 +721,8 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                 <div id="quick-cliente-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
                 </div>
             </div>
         </div>
@@ -762,8 +762,8 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                 <div id="quick-responsavel-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalResponsavelRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarResponsavelRapidoGeral()">Salvar responsável</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalResponsavelRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarResponsavelRapidoGeral()">Salvar responsável</button>
                 </div>
             </div>
         </div>
@@ -1025,7 +1025,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                     <td><input name="item_desconto" type="text" value="${dados.desconto || "0,00"}" placeholder="0,00" class="form-control item-desconto"></td>
                     <td><input name="item_subtotal" type="text" value="${dados.subtotal || ""}" placeholder="0,00" class="form-control item-subtotal" readonly></td>
                     <td>
-                        <button type="button" class="action-button delete" title="Remover ${tipoLabel}" aria-label="Remover ${tipoLabel}" onclick="removerLinha(this)">×</button>
+                        <button type="button" class="gf-action-danger action-button delete" title="Remover ${tipoLabel}" aria-label="Remover ${tipoLabel}" onclick="removerLinha(this)">×</button>
                     </td>
                 `;
 
@@ -1462,7 +1462,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                     <td><input name="apresentacao_quantidade" type="text" class="form-control apresentacao-quantidade" value="${textoSeguroApresentacao(item.quantidade || '1')}"></td>
                     <td><input name="apresentacao_valor_unitario" type="text" class="form-control apresentacao-valor" value="${textoSeguroApresentacao(item.valor_unitario || item.subtotal || '')}"></td>
                     <td><input name="apresentacao_subtotal" type="text" class="form-control apresentacao-subtotal" value="${textoSeguroApresentacao(item.subtotal || '')}" readonly></td>
-                    <td><button type="button" class="action-button delete" onclick="removerItemApresentacao(this)">×</button></td>
+                    <td><button type="button" class="gf-action-danger action-button delete" onclick="removerItemApresentacao(this)">×</button></td>
                 `;
                 tr.querySelectorAll('.apresentacao-quantidade, .apresentacao-valor').forEach(function(input) {
                     input.addEventListener('input', function() { recalcularLinhaApresentacao(tr, true); });

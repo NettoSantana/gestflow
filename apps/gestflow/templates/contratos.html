@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\contratos.html
-Último recode: 2026-08-22 00:35 (America/Bahia)
-Motivo: Vincular explicitamente a tabela principal ao componente padronizado de Busca avançada, Colunas e Mais ações no mesmo padrão de Orçamentos.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -27,7 +27,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     <p class="page-subtitle">Gerencie contratos de serviços, recorrências e locações em um só lugar.</p>
                 </div>
                 {% if tem_permissao('contratos', 'criar') %}
-                    <a href="{{ url_for('novo_contrato') }}" class="btn-primary-green">+ Novo contrato</a>
+                    <a href="{{ url_for('novo_contrato') }}" class="gf-action-start btn-primary-green">+ Novo contrato</a>
                 {% endif %}
             </div>
         </section>
@@ -107,8 +107,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 <input type="hidden" name="ordenar" value="{{ ordenar }}">
                 <input type="hidden" name="direcao" value="{{ direcao }}">
                 <div class="contracts-filter-actions gf-filter-actions">
-                    <button type="submit" class="btn-primary-green">Aplicar filtros</button>
-                    <a href="{{ url_for('contratos') }}" class="btn-light">Limpar filtros</a>
+                    <button type="submit" class="gf-action-secondary btn-primary-green">Aplicar filtros</button>
+                    <a href="{{ url_for('contratos') }}" class="gf-action-secondary btn-light">Limpar filtros</a>
                 </div>
             </form>
         </section>
@@ -175,10 +175,10 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                                     <td><span class="contract-value">R$ {{ contrato.valor_total or '0,00' }}</span></td>
                                     <td>
                                         <div class="contract-row-actions">
-                                            <a class="contract-action-link primary" href="{{ url_for('ver_contrato', contrato_id=contrato.id) }}">Ver</a>
-                                            <a class="contract-action-link" style="background:#128c7e;color:#fff;border-color:#128c7e;" href="/whatsapp/pdf/contrato/{{ contrato.id }}">📲 PDF</a>
+                                            <a class="gf-action-secondary contract-action-link primary" href="{{ url_for('ver_contrato', contrato_id=contrato.id) }}">Ver</a>
+                                            <a class="gf-action-secondary contract-action-link" style="background:#128c7e;color:#fff;border-color:#128c7e;" href="/whatsapp/pdf/contrato/{{ contrato.id }}">📲 PDF</a>
                                             {% if tem_permissao('contratos', 'editar') %}
-                                                <a class="contract-action-link" href="{{ url_for('editar_contrato', contrato_id=contrato.id) }}">Editar</a>
+                                                <a class="gf-action-secondary contract-action-link" href="{{ url_for('editar_contrato', contrato_id=contrato.id) }}">Editar</a>
                                             {% endif %}
                                         </div>
                                     </td>
@@ -210,11 +210,11 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     <strong>Nenhum contrato encontrado</strong>
                     {% if busca or status_filtro or tipo_filtro or vencimento_filtro %}
                         <p>Não há contratos que correspondam aos filtros selecionados.</p>
-                        <a href="{{ url_for('contratos') }}" class="btn-light">Limpar filtros</a>
+                        <a href="{{ url_for('contratos') }}" class="gf-action-secondary btn-light">Limpar filtros</a>
                     {% else %}
                         <p>Crie o primeiro contrato de serviço, recorrência ou locação para começar o acompanhamento.</p>
                         {% if tem_permissao('contratos', 'criar') %}
-                            <a href="{{ url_for('novo_contrato') }}" class="btn-primary-green">Criar primeiro contrato</a>
+                            <a href="{{ url_for('novo_contrato') }}" class="gf-action-start btn-primary-green">Criar primeiro contrato</a>
                         {% endif %}
                     {% endif %}
                 </div>

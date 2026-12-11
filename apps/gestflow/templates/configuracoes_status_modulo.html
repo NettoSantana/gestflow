@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\configuracoes_status_modulo.html
-Último recode: 2026-08-21 06:43 (America/Bahia)
-Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, preservando o conteúdo funcional validado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -253,7 +253,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     <h3 class="page-title">Regras de {{ status_definicao.nome }}</h3>
                     <p class="page-subtitle">Defina o fluxo operacional, a aparência dos status e as regras deste módulo.</p>
                 </div>
-                <a href="{{ status_voltar_url }}" class="btn-light">Voltar a {{ status_definicao.nome }}</a>
+                <a href="{{ status_voltar_url }}" class="gf-action-secondary btn-light">Voltar a {{ status_definicao.nome }}</a>
             </div>
         </section>
 
@@ -318,13 +318,13 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                                 <span>{{ status_definicao.acao_finalizador }}</span>
                             </label>
 
-                            <button type="button" class="orc-status-delete" title="Excluir status" aria-label="Excluir {{ status.nome }}" data-status-delete>×</button>
+                            <button type="button" class="gf-action-danger orc-status-delete" title="Excluir status" aria-label="Excluir {{ status.nome }}" data-status-delete>×</button>
                         </div>
                     {% endfor %}
                 </div>
 
                 <div class="orc-status-toolbar">
-                    <button type="button" class="btn-primary-green" data-status-add>+ Adicionar status</button>
+                    <button type="button" class="gf-action-secondary btn-primary-green" data-status-add>+ Adicionar status</button>
                     <small>Se um status estiver em uso por registros ainda não finalizados, o GestFlow bloqueará sua exclusão até que esses registros sejam movidos para outro status. Registros já finalizados preservam o histórico.</small>
                 </div>
             </section>
@@ -396,7 +396,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     <strong>Salvar regras de {{ status_definicao.nome }}</strong>
                     <small>Os status passam a ser usados nas telas operacionais deste módulo e nas alterações de situação.</small>
                 </div>
-                <button type="submit" class="btn-primary-green">Salvar {{ status_definicao.nome }}</button>
+                <button type="submit" class="gf-action-confirm btn-primary-green">Salvar {{ status_definicao.nome }}</button>
             </div>
         </form>
 
@@ -427,7 +427,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                 <input type="radio" name="status_finalizador_visual" value="" data-status-final-radio>
                 <span>{{ status_definicao.acao_finalizador }}</span>
             </label>
-            <button type="button" class="orc-status-delete" title="Excluir status" aria-label="Excluir status" data-status-delete>×</button>
+            <button type="button" class="gf-action-danger orc-status-delete" title="Excluir status" aria-label="Excluir status" data-status-delete>×</button>
         </div>
     </template>
 

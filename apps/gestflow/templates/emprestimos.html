@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\emprestimos.html
-Último recode: 2026-08-22 00:35 (America/Bahia)
-Motivo: Vincular explicitamente a tabela principal ao componente padronizado de Busca avançada, Colunas e Mais ações no mesmo padrão de Orçamentos.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -35,7 +35,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     <h3 class="page-title">Empréstimos</h3>
                     <p class="page-subtitle">Consulte contratos recebidos e concedidos, parcelas e renegociações.</p>
                 </div>
-                <div class="gf-module-actions"><a class="btn-primary-green" href="/emprestimos/novo">+ Novo Empréstimo</a></div>
+                <div class="gf-module-actions"><a class="gf-action-start btn-primary-green" href="/emprestimos/novo">+ Novo Empréstimo</a></div>
             </div>
         </section>
 
@@ -50,7 +50,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
             <label><span>Pesquisar</span><input type="search" name="busca" value="{{ busca }}" placeholder="Número, título ou credor/devedor"></label>
             <label><span>Tipo</span><select name="tipo"><option value="">Todos</option>{% for item in tipos %}<option value="{{ item.codigo }}" {% if filtro_tipo == item.codigo %}selected{% endif %}>{{ item.nome }}</option>{% endfor %}</select></label>
             <label><span>Situação</span><select name="status"><option value="">Todas</option>{% for item in status_emprestimos %}<option value="{{ item.codigo }}" {% if filtro_status == item.codigo %}selected{% endif %}>{{ item.nome }}</option>{% endfor %}</select></label>
-            <div class="loan-filter-actions gf-filter-actions"><button class="btn-primary-green" type="submit">Filtrar</button><a class="btn-light" href="/emprestimos/todos">Limpar</a></div>
+            <div class="loan-filter-actions gf-filter-actions"><button class="gf-action-secondary btn-primary-green" type="submit">Filtrar</button><a class="gf-action-secondary btn-light" href="/emprestimos/todos">Limpar</a></div>
         </form>
 
         <section class="loan-panel panel page-section gf-list-panel">

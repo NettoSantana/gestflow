@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\venda_balcao.html
-Último recode: 2026-08-25 11:05 (America/Bahia)
-Motivo: Aplicar ao PDV o componente único de busca pesquisável, pois esta tela não utiliza o topbar compartilhado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -928,7 +928,7 @@ Motivo: Aplicar ao PDV o componente único de busca pesquisável, pois esta tela
                         <div class="pdv-search-wrap">
                             <div class="pdv-search-line">
                                 <input id="busca_pdv" class="pdv-search" type="text" placeholder="Digite o código ou o nome" autocomplete="off">
-                                <button type="button" class="pdv-search-button" onclick="abrirListaProdutos()">Buscar produto</button>
+                                <button type="button" class="gf-action-secondary pdv-search-button" onclick="abrirListaProdutos()">Buscar produto</button>
                             </div>
                             <div id="pdv-search-list" class="pdv-search-list"></div>
                         </div>
@@ -957,7 +957,7 @@ Motivo: Aplicar ao PDV o componente único de busca pesquisável, pois esta tela
                                     <label for="total_item">Valor total</label>
                                     <input id="total_item" type="text" value="0,00" readonly>
                                 </div>
-                                <button type="button" class="pdv-add-button" onclick="adicionarProdutoPdv()">Adicionar produto</button>
+                                <button type="button" class="gf-action-secondary pdv-add-button" onclick="adicionarProdutoPdv()">Adicionar produto</button>
                             </div>
                         </div>
 
@@ -1010,7 +1010,7 @@ Motivo: Aplicar ao PDV o componente único de busca pesquisável, pois esta tela
                                 <summary>Fechar caixa</summary>
                                 <input name="valor_fechamento" form="form-fechar-caixa" type="text" value="{{ total_entradas_caixa or '0,00' }}" placeholder="Valor encontrado">
                                 <input name="observacoes" form="form-fechar-caixa" type="text" placeholder="Observações">
-                                <button type="submit" form="form-fechar-caixa" class="pdv-close-button" onclick="return confirm('Fechar o caixa atual?')">Confirmar fechamento</button>
+                                <button type="submit" form="form-fechar-caixa" class="gf-action-confirm pdv-close-button" onclick="return confirm('Fechar o caixa atual?')">Confirmar fechamento</button>
                             </details>
                         </div>
 

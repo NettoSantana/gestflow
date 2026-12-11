@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\emprestimo_detalhe.html
-Último recode: 2026-08-21 06:43 (America/Bahia)
-Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, preservando o conteúdo funcional validado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -40,7 +40,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                 </div>
                 <div class="gf-module-actions">
                     <span class="loan-status {{ emprestimo.status }}">{{ emprestimo.status|replace('_', ' ')|title }}</span>
-                    <a class="btn-light" href="/emprestimos/todos">Voltar</a>
+                    <a class="gf-action-secondary btn-light" href="/emprestimos/todos">Voltar</a>
                 </div>
             </div>
         </section>
@@ -99,7 +99,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     <label><span>Sistema</span><select name="sistema_amortizacao"><option value="simples">Parcelas iguais</option><option value="sac">SAC</option><option value="price">PRICE</option></select></label>
                     <label><span>Intervalo (dias)</span><input type="number" min="1" name="intervalo_dias" value="{{ emprestimo.intervalo_dias }}"></label>
                     <label class="span-2"><span>Observações</span><textarea name="observacoes" rows="3"></textarea></label>
-                    <button class="loan-button warning span-2" type="submit">Confirmar renegociação</button>
+                    <button class="gf-action-confirm loan-button warning span-2" type="submit">Confirmar renegociação</button>
                 </form>
                 {% endif %}
                 {% endif %}
@@ -108,7 +108,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                 <hr class="loan-divider">
                 <form method="post" action="/emprestimos/{{ emprestimo.id }}/cancelar" class="loan-cancel-form" onsubmit="return confirm('Confirma o cancelamento deste empréstimo?');">
                     <input name="motivo" required placeholder="Motivo do cancelamento">
-                    <button class="loan-button danger" type="submit">Cancelar empréstimo</button>
+                    <button class="gf-action-danger loan-button danger" type="submit">Cancelar empréstimo</button>
                 </form>
                 {% endif %}
             </article>
@@ -158,7 +158,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                                 {% endif %}
                                 <input type="date" name="data_pagamento" aria-label="Data da baixa">
                                 <input name="forma_pagamento" placeholder="Forma">
-                                <button class="loan-link-button primary" type="submit">Baixar</button>
+                                <button class="gf-action-confirm loan-link-button primary" type="submit">Baixar</button>
                             </form>
                             {% else %}-{% endif %}
                         </td>

@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\orcamentos.html
-Último recode: 2026-12-11 09:56:09 (America/Bahia)
-Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas ações da lista.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -774,8 +774,8 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                 </div>
 
                 <div class="budget-header-actions">
-                    <a href="/orcamentos/gerador" class="btn-light budget-secondary-button">Gerador de Orçamentos</a>
-                    <a href="#form-novo-orcamento" class="btn-light budget-start-button">+ Novo Orçamento</a>
+                    <a href="/orcamentos/gerador" class="gf-action-secondary btn-light budget-secondary-button">Gerador de Orçamentos</a>
+                    <a href="#form-novo-orcamento" class="gf-action-start btn-light budget-start-button">+ Novo Orçamento</a>
                 </div>
             </div>
         </section>
@@ -926,7 +926,7 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                     </div>
 
                     <div class="client-actions">
-                        <button type="button" class="btn-light budget-secondary-button" onclick="adicionarItem('servico')">+ Adicionar serviço</button>
+                        <button type="button" class="gf-action-secondary btn-light budget-secondary-button" onclick="adicionarItem('servico')">+ Adicionar serviço</button>
                     </div>
 
                     <div class="table-shell orcamento-itens-shell">
@@ -955,7 +955,7 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                     </div>
 
                     <div class="client-actions">
-                        <button type="button" class="btn-light budget-secondary-button" onclick="adicionarItem('produto')">+ Adicionar produto</button>
+                        <button type="button" class="gf-action-secondary btn-light budget-secondary-button" onclick="adicionarItem('produto')">+ Adicionar produto</button>
                     </div>
 
                     <div class="table-shell orcamento-itens-shell">
@@ -1029,8 +1029,8 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                 </div>
 
                 <div class="form-actions">
-                    <button type="reset" class="btn-light">Cancelar</button>
-                    <button type="submit" class="btn-primary-green budget-save-button">Salvar Orçamento</button>
+                    <button type="reset" class="gf-action-secondary btn-light">Cancelar</button>
+                    <button type="submit" class="gf-action-confirm btn-primary-green budget-save-button">Salvar Orçamento</button>
                 </div>
             </section>
         </form>
@@ -1071,8 +1071,8 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                 <div id="quick-cliente-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalClienteRapido()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarClienteRapido()">Salvar cliente</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalClienteRapido()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarClienteRapido()">Salvar cliente</button>
                 </div>
             </div>
         </div>
@@ -1113,8 +1113,8 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                 <div id="quick-responsavel-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalResponsavelRapido()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarResponsavelRapido()">Salvar responsável</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalResponsavelRapido()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarResponsavelRapido()">Salvar responsável</button>
                 </div>
             </div>
         </div>
@@ -1157,8 +1157,8 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                 <div id="quick-item-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalItemRapido()">Cancelar</button>
-                    <button type="button" class="btn-primary-green budget-save-button" onclick="salvarItemRapido()">Salvar item</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalItemRapido()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green budget-save-button" onclick="salvarItemRapido()">Salvar item</button>
                 </div>
             </div>
         </div>
@@ -1172,9 +1172,9 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                 </div>
                 <div class="budget-list-toolbar-actions">
                     {% if filtros_ativos or busca %}<span class="budget-filter-active">Filtros aplicados</span>{% endif %}
-                    <button type="button" class="budget-toolbar-button{% if filtros_ativos %} active{% endif %}" id="budget-advanced-toggle" aria-expanded="{{ 'true' if filtros_ativos else 'false' }}">⌕ Busca avançada</button>
+                    <button type="button" class="gf-action-secondary budget-toolbar-button{% if filtros_ativos %} active{% endif %}" id="budget-advanced-toggle" aria-expanded="{{ 'true' if filtros_ativos else 'false' }}">⌕ Busca avançada</button>
                     <div class="budget-dropdown" data-budget-dropdown>
-                        <button type="button" class="budget-toolbar-button" data-budget-dropdown-toggle>▤ Colunas</button>
+                        <button type="button" class="gf-action-secondary budget-toolbar-button" data-budget-dropdown-toggle>▤ Colunas</button>
                         <div class="budget-dropdown-menu" data-budget-columns-menu>
                             <p class="budget-dropdown-title">Gerenciar colunas</p>
                             {% for codigo, rotulo in [
@@ -1188,7 +1188,7 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                         </div>
                     </div>
                     <div class="budget-dropdown" data-budget-dropdown>
-                        <button type="button" class="budget-toolbar-button" data-budget-dropdown-toggle>⚙ Mais ações</button>
+                        <button type="button" class="gf-action-secondary budget-toolbar-button" data-budget-dropdown-toggle>⚙ Mais ações</button>
                         <div class="budget-dropdown-menu">
                             <button type="button" class="budget-menu-link" id="budget-export-csv">⇩ Exportar CSV</button>
                         </div>
@@ -1218,7 +1218,7 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                         <div class="form-group"><label for="filtro_valor_min">Valor mínimo</label><input id="filtro_valor_min" name="valor_min" value="{{ filtros.valor_min|default('') }}" class="form-control" placeholder="0,00"></div>
                         <div class="form-group"><label for="filtro_valor_max">Valor máximo</label><input id="filtro_valor_max" name="valor_max" value="{{ filtros.valor_max|default('') }}" class="form-control" placeholder="0,00"></div>
                     </div>
-                    <div class="budget-advanced-actions"><button type="submit" class="btn-light budget-secondary-button">Buscar</button><a href="{{ url_for('orcamentos') }}" class="btn-light">Limpar</a></div>
+                    <div class="budget-advanced-actions"><button type="submit" class="gf-action-secondary btn-light budget-secondary-button">Buscar</button><a href="{{ url_for('orcamentos') }}" class="gf-action-secondary btn-light">Limpar</a></div>
                 </form>
             </div>
 
@@ -1228,7 +1228,7 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                     <input type="text" name="busca" value="{{ busca }}" placeholder="Buscar por número, cliente, status, data ou responsável" class="client-search">
                     <input type="hidden" name="ordenar" value="{{ ordenar }}"><input type="hidden" name="direcao" value="{{ direcao }}">
                     <select name="por_pagina" class="form-control per-page-select" onchange="this.form.submit()">{% for quantidade in [10,20,50,100] %}<option value="{{ quantidade }}"{% if por_pagina == quantidade %} selected{% endif %}>{{ quantidade }} por página</option>{% endfor %}</select>
-                    <button type="submit" class="btn-light budget-secondary-button">Buscar</button>
+                    <button type="submit" class="gf-action-secondary btn-light budget-secondary-button">Buscar</button>
                     {% if busca %}<a href="{{ url_for('orcamentos') }}" class="clear-search-link">Limpar busca</a>{% endif %}
                 </form>
             </div>
@@ -1273,7 +1273,7 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                             </td><td data-column="data">{{ orcamento.data }}</td>
                             <td data-column="prazo_entrega">{{ orcamento.prazo_entrega or '-' }}</td><td data-column="validade">{{ orcamento.validade or '-' }}</td><td data-column="tipo">{{ orcamento.tipo or '-' }}</td>
                             <td data-column="centro_custo">{{ orcamento.centro_custo or '-' }}</td><td data-column="origem">{{ 'Gerador' if orcamento.origem == 'gerador' else 'Manual' }}</td><td data-column="modo_apresentacao">{{ orcamento.modo_apresentacao|default('agrupado', true)|replace('_',' ') }}</td><td data-column="valor_total">{{ orcamento.valor_total }}</td>
-                            <td data-column="acoes"><div class="action-buttons"><a href="/orcamentos/{{ orcamento.id }}" title="Ver orçamento" aria-label="Ver orçamento" class="action-button view">⌕</a><a href="/orcamentos/{{ orcamento.id }}/editar" title="Editar orçamento" aria-label="Editar orçamento" class="action-button edit">✎</a>{% if orcamento.origem == 'gerador' %}<a href="/orcamentos/{{ orcamento.id }}/gerador/revisao" title="Editar dados do Gerador" aria-label="Editar dados do Gerador" class="action-button generator">⚙</a>{% endif %}<form action="/orcamentos/{{ orcamento.id }}/excluir" method="post" onsubmit="return confirm('Tem certeza que deseja excluir este orçamento? A Venda vinculada, se existir, será mantida.');" class="action-form"><button type="submit" title="Excluir orçamento" aria-label="Excluir orçamento" class="action-button delete">×</button></form><div class="budget-action-menu"><button type="button" class="gf-action-dialog-trigger" title="Mais ações do orçamento" aria-label="Mais ações do orçamento" data-gf-action-dialog="orcamento-acoes-{{ orcamento.id }}">⌄</button><dialog class="gf-action-dialog" id="orcamento-acoes-{{ orcamento.id }}"><div class="gf-action-dialog-card"><div class="gf-action-dialog-header"><div><h3>Ações do orçamento</h3><p>{{ orcamento.numero or ('Orçamento ' ~ orcamento.id) }}</p></div><button type="button" class="gf-action-dialog-close" data-gf-action-dialog-close>×</button></div><div class="gf-action-dialog-actions"><button type="button" data-gf-print-url="/orcamentos/{{ orcamento.id }}/imprimir/a4">🖨 Imprimir A4</button><button type="button" data-gf-print-url="/orcamentos/{{ orcamento.id }}/imprimir/cupom">🧾 Imprimir Cupom</button><a href="/whatsapp/pdf/orcamento/{{ orcamento.id }}">📲 Enviar PDF por WhatsApp</a><a href="/orcamentos/{{ orcamento.id }}/gerar/copia">↻ Gerar cópia</a>{% if orcamento.venda_gerada_id %}<a href="/vendas/{{ orcamento.venda_gerada_id }}">✓ Abrir venda gerada</a>{% else %}<span class="gf-action-dialog-disabled">🛒 A Venda será gerada ao finalizar</span>{% endif %}<a href="/orcamentos/{{ orcamento.id }}?gerar=os">🛠 Gerar OS</a></div></div></dialog></div></div></td>
+                            <td data-column="acoes"><div class="action-buttons"><a href="/orcamentos/{{ orcamento.id }}" title="Ver orçamento" aria-label="Ver orçamento" class="gf-action-secondary action-button view">⌕</a><a href="/orcamentos/{{ orcamento.id }}/editar" title="Editar orçamento" aria-label="Editar orçamento" class="gf-action-secondary action-button edit">✎</a>{% if orcamento.origem == 'gerador' %}<a href="/orcamentos/{{ orcamento.id }}/gerador/revisao" title="Editar dados do Gerador" aria-label="Editar dados do Gerador" class="gf-action-secondary action-button generator">⚙</a>{% endif %}<form action="/orcamentos/{{ orcamento.id }}/excluir" method="post" onsubmit="return confirm('Tem certeza que deseja excluir este orçamento? A Venda vinculada, se existir, será mantida.');" class="action-form"><button type="submit" title="Excluir orçamento" aria-label="Excluir orçamento" class="gf-action-danger action-button delete">×</button></form><div class="budget-action-menu"><button type="button" class="gf-action-secondary gf-action-dialog-trigger" title="Mais ações do orçamento" aria-label="Mais ações do orçamento" data-gf-action-dialog="orcamento-acoes-{{ orcamento.id }}">⌄</button><dialog class="gf-action-dialog" id="orcamento-acoes-{{ orcamento.id }}"><div class="gf-action-dialog-card"><div class="gf-action-dialog-header"><div><h3>Ações do orçamento</h3><p>{{ orcamento.numero or ('Orçamento ' ~ orcamento.id) }}</p></div><button type="button" class="gf-action-dialog-close" data-gf-action-dialog-close>×</button></div><div class="gf-action-dialog-actions"><button type="button" data-gf-print-url="/orcamentos/{{ orcamento.id }}/imprimir/a4">🖨 Imprimir A4</button><button type="button" data-gf-print-url="/orcamentos/{{ orcamento.id }}/imprimir/cupom">🧾 Imprimir Cupom</button><a href="/whatsapp/pdf/orcamento/{{ orcamento.id }}">📲 Enviar PDF por WhatsApp</a><a href="/orcamentos/{{ orcamento.id }}/gerar/copia">↻ Gerar cópia</a>{% if orcamento.venda_gerada_id %}<a href="/vendas/{{ orcamento.venda_gerada_id }}">✓ Abrir venda gerada</a>{% else %}<span class="gf-action-dialog-disabled">🛒 A Venda será gerada ao finalizar</span>{% endif %}<a href="/orcamentos/{{ orcamento.id }}?gerar=os">🛠 Gerar OS</a></div></div></dialog></div></div></td>
                         </tr>{% endfor %}{% else %}<tr><td colspan="14" class="empty-table empty-table-box"><div class="empty-table-content"><div class="empty-table-icon">▣</div><strong>Nenhum orçamento encontrado.</strong><span>Revise os filtros ou cadastre um novo orçamento.</span></div></td></tr>{% endif %}
                     </tbody>
                 </table>
@@ -1708,7 +1708,7 @@ Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas aç�
                     <td><input name="item_desconto" type="text" value="${dados.desconto || "0,00"}" placeholder="0,00" class="form-control item-desconto"></td>
                     <td><input name="item_subtotal" type="text" value="${dados.subtotal || ""}" placeholder="0,00" class="form-control item-subtotal" readonly></td>
                     <td>
-                        <button type="button" class="action-button delete" title="Remover ${tipoLabel}" aria-label="Remover ${tipoLabel}" onclick="removerLinha(this)">×</button>
+                        <button type="button" class="gf-action-danger action-button delete" title="Remover ${tipoLabel}" aria-label="Remover ${tipoLabel}" onclick="removerLinha(this)">×</button>
                     </td>
                 `;
 

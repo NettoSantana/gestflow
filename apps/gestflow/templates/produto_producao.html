@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\produto_producao.html
-Último recode: 2026-08-21 06:43 (America/Bahia)
-Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, preservando o conteúdo funcional validado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -105,13 +105,13 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
         <section class="panel page-section">
             <div class="panel-header page-header">
                 <div><span class="page-kicker">Estoque e produção</span><h3 class="page-title">Produzir {{ produto.nome }}</h3><p class="page-subtitle">Confira os componentes, informe a quantidade e conclua a produção com baixa automática dos insumos.</p></div>
-                <div class="client-toolbar"><a href="/produtos/{{ produto.id }}/editar#ficha-tecnica" class="btn-light">Editar ficha técnica</a><a href="/produtos/{{ produto.id }}" class="btn-dark">Voltar ao produto</a></div>
+                <div class="client-toolbar"><a href="/produtos/{{ produto.id }}/editar#ficha-tecnica" class="gf-action-secondary btn-light">Editar ficha técnica</a><a href="/produtos/{{ produto.id }}" class="gf-action-secondary btn-dark">Voltar ao produto</a></div>
             </div>
         </section>
 
         {% if not tem_composicao %}
             <section class="panel page-section">
-                <div class="composition-warning">Este produto ainda não possui ficha técnica. Cadastre componentes ou custos diretos antes de registrar uma produção.<div style="margin-top: 12px;"><a href="/produtos/{{ produto.id }}/editar#ficha-tecnica" class="btn-primary-green">Criar ficha técnica</a></div></div>
+                <div class="composition-warning">Este produto ainda não possui ficha técnica. Cadastre componentes ou custos diretos antes de registrar uma produção.<div style="margin-top: 12px;"><a href="/produtos/{{ produto.id }}/editar#ficha-tecnica" class="gf-action-start btn-primary-green">Criar ficha técnica</a></div></div>
             </section>
         {% else %}
             <section class="panel page-section">
@@ -147,7 +147,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                         <div class="form-group"><label for="producao_responsavel">Responsável</label><input id="producao_responsavel" name="producao_responsavel" type="text" value="{{ usuario_logado.nome if usuario_logado else '' }}" class="form-control" placeholder="Nome do responsável"></div>
                         <div class="form-group"><label for="producao_observacoes">Observações</label><textarea id="producao_observacoes" name="producao_observacoes" class="form-control" placeholder="Lote, ordem interna ou observação opcional"></textarea></div>
                         <div class="production-total"><span>Custo total previsto</span><strong id="production-total-preview">R$ 0,00</strong><small id="production-stock-preview">Estoque final: {{ produto.estoque_atual or '0' }}</small></div>
-                        <button type="submit" id="production-submit" class="btn-primary-green production-submit">Concluir produção</button>
+                        <button type="submit" id="production-submit" class="gf-action-confirm btn-primary-green production-submit">Concluir produção</button>
                         <div id="production-validation" class="validation-message"></div>
                     </form>
                 </aside>

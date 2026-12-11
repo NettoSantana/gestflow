@@ -1,7 +1,7 @@
 /*
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\static\css\dashboard.css
-Último recode: 2026-12-11 10:14:33 (America/Bahia)
-Motivo: Estender o padrão visual do GestFlow às telas internas e unificar o aviso do período de teste.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Aplicar cores por função aos controles e manter a identidade visual das telas internas.
 */
 
 :root {
@@ -7390,4 +7390,62 @@ body.focus-mode-body .main-content.focus-mode-main {
 .content > .topbar .topbar-left h1 {
     white-space: normal;
     overflow-wrap: anywhere;
+}
+
+/* A ação determina a cor, inclusive em módulos com controles próprios. */
+:root {
+    --gf-action-start: #0f62fe;
+    --gf-action-confirm: #15803d;
+    --gf-action-secondary: #ffffff;
+    --gf-action-danger: #dc2626;
+    --gf-action-text: #0f172a;
+    --gf-action-border: #dbe3ef;
+}
+
+.gf-action-start {
+    --gf-control-bg: var(--gf-action-start);
+    --gf-control-hover: #0b4fd1;
+    --gf-control-fg: #ffffff;
+}
+
+.gf-action-confirm {
+    --gf-control-bg: var(--gf-action-confirm);
+    --gf-control-hover: #166534;
+    --gf-control-fg: #ffffff;
+}
+
+.gf-action-secondary {
+    --gf-control-bg: var(--gf-action-secondary);
+    --gf-control-hover: #eff6ff;
+    --gf-control-fg: var(--gf-action-text);
+    --gf-control-border: var(--gf-action-border);
+}
+
+.gf-action-danger {
+    --gf-control-bg: var(--gf-action-danger);
+    --gf-control-hover: #b91c1c;
+    --gf-control-fg: #ffffff;
+}
+
+/* As classes explícitas de ação prevalecem sobre as cores antigas de cada template. */
+:is(a, button):is(.gf-action-start, .gf-action-confirm, .gf-action-secondary, .gf-action-danger),
+.content .gf-list-toolbar-button {
+    background: var(--gf-control-bg, var(--gf-action-secondary)) !important;
+    color: var(--gf-control-fg, var(--gf-action-text)) !important;
+    border: 1px solid var(--gf-control-border, transparent) !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+    text-shadow: none;
+}
+
+:is(a, button):is(.gf-action-start, .gf-action-confirm, .gf-action-secondary, .gf-action-danger):is(:hover, :active),
+.gf-action-secondary:is(.active, [aria-expanded="true"]),
+.content .gf-list-toolbar-button:is(:hover, .active, [aria-expanded="true"]) {
+    background: var(--gf-control-hover, #eff6ff) !important;
+}
+
+:is(a, button):is(.gf-action-start, .gf-action-confirm, .gf-action-secondary, .gf-action-danger):focus-visible,
+.content .gf-list-toolbar-button:focus-visible {
+    outline: 2px solid var(--gf-action-start) !important;
+    outline-offset: 2px;
 }

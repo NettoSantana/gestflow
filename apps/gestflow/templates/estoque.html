@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\estoque.html
-Último recode: 2026-08-22 00:35 (America/Bahia)
-Motivo: Vincular explicitamente a tabela principal ao componente padronizado de Busca avançada, Colunas e Mais ações no mesmo padrão de Orçamentos.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -713,8 +713,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     {% endif %}
                 </div>
                 <div class="estoque-toolbar-left">
-                    <a href="/produtos" class="btn-light">Gerenciar produtos</a>
-                    <a href="/estoque/ajustes" class="btn-primary-green">+ Adicionar</a>
+                    <a href="/produtos" class="gf-action-secondary btn-light">Gerenciar produtos</a>
+                    <a href="/estoque/ajustes" class="gf-action-start btn-primary-green">+ Adicionar</a>
                 </div>
             </div>
         </section>
@@ -783,12 +783,12 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
             <section class="panel table-panel">
                 <div class="estoque-toolbar">
                     <div class="estoque-toolbar-left">
-                        <a href="/estoque/ajustes" class="btn-primary-green">+ Adicionar</a>
-                        <a href="/estoque/compras" class="estoque-action-dark">Compras</a>
+                        <a href="/estoque/ajustes" class="gf-action-start btn-primary-green">+ Adicionar</a>
+                        <a href="/estoque/compras" class="gf-action-secondary estoque-action-dark">Compras</a>
                     </div>
                     <div class="estoque-toolbar-right">
                         <input class="estoque-search" type="text" id="busca-produto-estoque" placeholder="Buscar produto, código ou categoria">
-                        <button class="estoque-action-dark" type="button" onclick="filtrarProdutosEstoque()">🔍 Buscar</button>
+                        <button class="gf-action-secondary estoque-action-dark" type="button" onclick="filtrarProdutosEstoque()">🔍 Buscar</button>
                     </div>
                 </div>
 
@@ -816,7 +816,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                                         <td>{{ produto.estoque_minimo or '0' }}</td>
                                         <td>{{ produto.categoria or '-' }}</td>
                                         <td>
-                                            <a href="/estoque/movimentacoes?produto_id={{ produto.id }}#historico" class="estoque-action-dark">⇄ Movimentações</a>
+                                            <a href="/estoque/movimentacoes?produto_id={{ produto.id }}#historico" class="gf-action-secondary estoque-action-dark">⇄ Movimentações</a>
                                         </td>
                                     </tr>
                                 {% endfor %}
@@ -850,7 +850,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                         {% endif %}
                     </div>
                     {% if produto_selecionado %}
-                        <a href="/estoque/movimentacoes#historico" class="btn-light">Ver todos</a>
+                        <a href="/estoque/movimentacoes#historico" class="gf-action-secondary btn-light">Ver todos</a>
                     {% endif %}
                 </div>
 
@@ -960,7 +960,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                             <textarea name="estoque_observacoes" placeholder="Informações internas da movimentação"></textarea>
                         </label>
 
-                        <button type="submit" class="btn-primary-green">Salvar ajuste</button>
+                        <button type="submit" class="gf-action-confirm btn-primary-green">Salvar ajuste</button>
                     </form>
                 </div>
 
@@ -1082,8 +1082,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     </div>
 
                     <div class="form-actions">
-                        <button type="reset" class="btn-light">Limpar</button>
-                        <button type="submit" class="btn-primary-green">Salvar compra</button>
+                        <button type="reset" class="gf-action-secondary btn-light">Limpar</button>
+                        <button type="submit" class="gf-action-confirm btn-primary-green">Salvar compra</button>
                     </div>
                 </form>
             </section>
@@ -1133,11 +1133,11 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                                         <td>{{ compra.criado_em_exibicao or compra.criado_em or '-' }}</td>
                                         <td>
                                             <div class="action-buttons">
-                                                <a href="/estoque/compras/{{ compra.id }}" title="Ver compra" aria-label="Ver compra" class="action-button view">🔍</a>
-                                                {% if not compra.status_finalizado %}<a href="/estoque/compras/{{ compra.id }}/editar" title="Editar compra" aria-label="Editar compra" class="action-button edit">✎</a>{% endif %}
-                                                <a href="/whatsapp/pdf/compra/{{ compra.id }}" title="Enviar PDF pelo WhatsApp" aria-label="Enviar PDF pelo WhatsApp" class="action-button" style="background:#128c7e;color:#fff;text-decoration:none;">📲</a>
+                                                <a href="/estoque/compras/{{ compra.id }}" title="Ver compra" aria-label="Ver compra" class="gf-action-secondary action-button view">🔍</a>
+                                                {% if not compra.status_finalizado %}<a href="/estoque/compras/{{ compra.id }}/editar" title="Editar compra" aria-label="Editar compra" class="gf-action-secondary action-button edit">✎</a>{% endif %}
+                                                <a href="/whatsapp/pdf/compra/{{ compra.id }}" title="Enviar PDF pelo WhatsApp" aria-label="Enviar PDF pelo WhatsApp" class="gf-action-secondary action-button" style="background:#128c7e;color:#fff;text-decoration:none;">📲</a>
                                                 {% if not compra.status_finalizado %}<form action="/estoque/compras/{{ compra.id }}/excluir" method="post" class="action-form" onsubmit="return confirm('Excluir esta compra ainda não finalizada?');">
-                                                    <button type="submit" title="Excluir compra" aria-label="Excluir compra" class="action-button delete">×</button>
+                                                    <button type="submit" title="Excluir compra" aria-label="Excluir compra" class="gf-action-danger action-button delete">×</button>
                                                 </form>{% endif %}
                                             </div>
                                         </td>
@@ -1190,8 +1190,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 <div id="quick-cliente-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
                 </div>
             </div>
         </div>
@@ -1231,8 +1231,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 <div id="quick-responsavel-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalResponsavelRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarResponsavelRapidoGeral()">Salvar responsável</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalResponsavelRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarResponsavelRapidoGeral()">Salvar responsável</button>
                 </div>
             </div>
         </div>
@@ -1288,8 +1288,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 <div id="quick-fornecedor-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalFornecedorRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarFornecedorRapidoGeral()">Salvar fornecedor</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalFornecedorRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarFornecedorRapidoGeral()">Salvar fornecedor</button>
                 </div>
             </div>
         </div>
@@ -1338,8 +1338,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 <div id="quick-item-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalItemRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarItemRapidoGeral()">Salvar item</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalItemRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarItemRapidoGeral()">Salvar item</button>
                 </div>
             </div>
         </div>
