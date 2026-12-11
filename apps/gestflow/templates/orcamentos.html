@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\orcamentos.html
-Último recode: 2026-08-28 12:04 (America/Bahia)
-Motivo: Permitir alterar status, editar e excluir Orçamentos finalizados, mantendo a Venda vinculada sem gerar duplicidade.
+Último recode: 2026-12-11 09:45:06 (America/Bahia)
+Motivo: Aplicar a hierarquia visual do GestFlow aos botões de cadastro e busca em Orçamentos.
 #}
 
 <!DOCTYPE html>
@@ -16,6 +16,22 @@ Motivo: Permitir alterar status, editar e excluir Orçamentos finalizados, mante
 
         .orcamentos-page {
             padding-bottom: 60px;
+        }
+
+        .orcamentos-page .budget-save-button {
+            background: #15803d;
+        }
+
+        .orcamentos-page .budget-save-button:hover,
+        .orcamentos-page .budget-save-button:active {
+            background: #166534;
+        }
+
+        .orcamentos-page .budget-save-button:focus-visible,
+        .orcamentos-page .budget-secondary-button:focus-visible,
+        .orcamentos-page .budget-list-toolbar .budget-toolbar-button:focus-visible {
+            outline: 2px solid #0f62fe;
+            outline-offset: 2px;
         }
 
         .budget-action-menu,
@@ -603,8 +619,6 @@ Motivo: Permitir alterar status, editar e excluir Orçamentos finalizados, mante
         .budget-list-toolbar-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; position:relative; }
         .budget-toolbar-button { min-height:38px; padding:0 13px; border:1px solid #dbe4f0; border-radius:10px; background:#fff; color:#0f172a; display:inline-flex; align-items:center; justify-content:center; gap:7px; font:inherit; font-size:13px; font-weight:900; cursor:pointer; }
         .budget-toolbar-button:hover, .budget-toolbar-button.active { background:#eff6ff; border-color:#93c5fd; color:#1d4ed8; }
-        .budget-toolbar-button.dark { background:#0f172a; border-color:#0f172a; color:#fff; }
-        .budget-toolbar-button.dark:hover, .budget-toolbar-button.dark.active { background:#1e293b; color:#fff; }
         .budget-dropdown { position:relative; }
         .budget-dropdown-menu { position:absolute; z-index:120; top:calc(100% + 8px); right:0; min-width:220px; padding:10px; border:1px solid #dbe4f0; border-radius:12px; background:#fff; box-shadow:0 18px 45px rgba(15,23,42,.18); display:none; }
         .budget-dropdown.open .budget-dropdown-menu { display:block; }
@@ -871,7 +885,7 @@ Motivo: Permitir alterar status, editar e excluir Orçamentos finalizados, mante
                     </div>
 
                     <div class="client-actions">
-                        <button type="button" class="btn-primary-green" onclick="adicionarItem('servico')">+ Adicionar serviço</button>
+                        <button type="button" class="btn-light budget-secondary-button" onclick="adicionarItem('servico')">+ Adicionar serviço</button>
                     </div>
 
                     <div class="table-shell orcamento-itens-shell">
@@ -900,7 +914,7 @@ Motivo: Permitir alterar status, editar e excluir Orçamentos finalizados, mante
                     </div>
 
                     <div class="client-actions">
-                        <button type="button" class="btn-primary-green" onclick="adicionarItem('produto')">+ Adicionar produto</button>
+                        <button type="button" class="btn-light budget-secondary-button" onclick="adicionarItem('produto')">+ Adicionar produto</button>
                     </div>
 
                     <div class="table-shell orcamento-itens-shell">
@@ -975,7 +989,7 @@ Motivo: Permitir alterar status, editar e excluir Orçamentos finalizados, mante
 
                 <div class="form-actions">
                     <button type="reset" class="btn-light">Cancelar</button>
-                    <button type="submit" class="btn-primary-green">Salvar Orçamento</button>
+                    <button type="submit" class="btn-primary-green budget-save-button">Salvar Orçamento</button>
                 </div>
             </section>
         </form>
@@ -1103,7 +1117,7 @@ Motivo: Permitir alterar status, editar e excluir Orçamentos finalizados, mante
 
                 <div class="quick-modal-actions">
                     <button type="button" class="btn-light" onclick="fecharModalItemRapido()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarItemRapido()">Salvar item</button>
+                    <button type="button" class="btn-primary-green budget-save-button" onclick="salvarItemRapido()">Salvar item</button>
                 </div>
             </div>
         </div>
@@ -1117,9 +1131,9 @@ Motivo: Permitir alterar status, editar e excluir Orçamentos finalizados, mante
                 </div>
                 <div class="budget-list-toolbar-actions">
                     {% if filtros_ativos or busca %}<span class="budget-filter-active">Filtros aplicados</span>{% endif %}
-                    <button type="button" class="budget-toolbar-button dark{% if filtros_ativos %} active{% endif %}" id="budget-advanced-toggle" aria-expanded="{{ 'true' if filtros_ativos else 'false' }}">⌕ Busca avançada</button>
+                    <button type="button" class="budget-toolbar-button{% if filtros_ativos %} active{% endif %}" id="budget-advanced-toggle" aria-expanded="{{ 'true' if filtros_ativos else 'false' }}">⌕ Busca avançada</button>
                     <div class="budget-dropdown" data-budget-dropdown>
-                        <button type="button" class="budget-toolbar-button dark" data-budget-dropdown-toggle>▤ Colunas</button>
+                        <button type="button" class="budget-toolbar-button" data-budget-dropdown-toggle>▤ Colunas</button>
                         <div class="budget-dropdown-menu" data-budget-columns-menu>
                             <p class="budget-dropdown-title">Gerenciar colunas</p>
                             {% for codigo, rotulo in [
@@ -1133,7 +1147,7 @@ Motivo: Permitir alterar status, editar e excluir Orçamentos finalizados, mante
                         </div>
                     </div>
                     <div class="budget-dropdown" data-budget-dropdown>
-                        <button type="button" class="budget-toolbar-button dark" data-budget-dropdown-toggle>⚙ Mais ações</button>
+                        <button type="button" class="budget-toolbar-button" data-budget-dropdown-toggle>⚙ Mais ações</button>
                         <div class="budget-dropdown-menu">
                             <button type="button" class="budget-menu-link" id="budget-export-csv">⇩ Exportar CSV</button>
                         </div>
@@ -1163,7 +1177,7 @@ Motivo: Permitir alterar status, editar e excluir Orçamentos finalizados, mante
                         <div class="form-group"><label for="filtro_valor_min">Valor mínimo</label><input id="filtro_valor_min" name="valor_min" value="{{ filtros.valor_min|default('') }}" class="form-control" placeholder="0,00"></div>
                         <div class="form-group"><label for="filtro_valor_max">Valor máximo</label><input id="filtro_valor_max" name="valor_max" value="{{ filtros.valor_max|default('') }}" class="form-control" placeholder="0,00"></div>
                     </div>
-                    <div class="budget-advanced-actions"><button type="submit" class="btn-primary-green">Buscar</button><a href="{{ url_for('orcamentos') }}" class="btn-light">Limpar</a></div>
+                    <div class="budget-advanced-actions"><button type="submit" class="btn-light budget-secondary-button">Buscar</button><a href="{{ url_for('orcamentos') }}" class="btn-light">Limpar</a></div>
                 </form>
             </div>
 
@@ -1173,7 +1187,7 @@ Motivo: Permitir alterar status, editar e excluir Orçamentos finalizados, mante
                     <input type="text" name="busca" value="{{ busca }}" placeholder="Buscar por número, cliente, status, data ou responsável" class="client-search">
                     <input type="hidden" name="ordenar" value="{{ ordenar }}"><input type="hidden" name="direcao" value="{{ direcao }}">
                     <select name="por_pagina" class="form-control per-page-select" onchange="this.form.submit()">{% for quantidade in [10,20,50,100] %}<option value="{{ quantidade }}"{% if por_pagina == quantidade %} selected{% endif %}>{{ quantidade }} por página</option>{% endfor %}</select>
-                    <button type="submit" class="btn-dark">Buscar</button>
+                    <button type="submit" class="btn-light budget-secondary-button">Buscar</button>
                     {% if busca %}<a href="{{ url_for('orcamentos') }}" class="clear-search-link">Limpar busca</a>{% endif %}
                 </form>
             </div>
