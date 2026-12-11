@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\orcamentos.html
-Último recode: 2026-12-11 09:45:06 (America/Bahia)
-Motivo: Aplicar a hierarquia visual do GestFlow aos botões de cadastro e busca em Orçamentos.
+Último recode: 2026-12-11 09:56:09 (America/Bahia)
+Motivo: Completar o piloto visual de Orçamentos no topo, nos resumos e nas ações da lista.
 #}
 
 <!DOCTYPE html>
@@ -18,6 +18,48 @@ Motivo: Aplicar a hierarquia visual do GestFlow aos botões de cadastro e busca 
             padding-bottom: 60px;
         }
 
+        .orcamentos-page > .panel,
+        .orcamentos-page .client-form > .panel,
+        .orcamentos-page > .cards > .card {
+            border-radius: 8px;
+            box-shadow: none;
+        }
+
+        .orcamentos-page > .cards > .card {
+            min-height: 96px;
+            align-items: flex-start;
+        }
+
+        .orcamentos-page .budget-start-button {
+            height: 44px;
+            border-color: #0f62fe;
+            border-radius: 8px;
+            background: #0f62fe;
+            color: #ffffff;
+        }
+
+        .orcamentos-page .budget-start-button:hover {
+            border-color: #0b4fd1;
+            background: #0b4fd1;
+        }
+
+        .orcamentos-page .budget-list-table .action-button:not(.delete) {
+            border: 1px solid #dbe3ef;
+            border-radius: 8px;
+            background: #ffffff;
+            color: #0f172a;
+        }
+
+        .orcamentos-page .budget-list-table .action-button:not(.delete):hover {
+            background: #eff6ff;
+        }
+
+        .orcamentos-page .budget-list-table .action-button.delete {
+            border-radius: 8px;
+            background: #dc2626;
+            color: #ffffff;
+        }
+
         .orcamentos-page .budget-save-button {
             background: #15803d;
         }
@@ -28,6 +70,8 @@ Motivo: Aplicar a hierarquia visual do GestFlow aos botões de cadastro e busca 
         }
 
         .orcamentos-page .budget-save-button:focus-visible,
+        .orcamentos-page .budget-start-button:focus-visible,
+        .orcamentos-page .budget-list-table .action-button:focus-visible,
         .orcamentos-page .budget-secondary-button:focus-visible,
         .orcamentos-page .budget-list-toolbar .budget-toolbar-button:focus-visible {
             outline: 2px solid #0f62fe;
@@ -43,23 +87,24 @@ Motivo: Aplicar a hierarquia visual do GestFlow aos botões de cadastro e busca 
         .gf-action-dialog-trigger {
             width: 34px;
             height: 34px;
-            border: 0;
+            border: 1px solid #dbe3ef;
             border-radius: 8px;
-            background: #16a34a;
-            color: #ffffff;
+            background: #ffffff;
+            color: #0f172a;
             display: inline-flex;
             align-items: center;
             justify-content: center;
             cursor: pointer;
             font-weight: 900;
-            box-shadow: 0 8px 18px rgba(22, 163, 74, 0.20);
             user-select: none;
         }
 
-        .gf-action-dialog-trigger:hover,
+        .gf-action-dialog-trigger:hover {
+            background: #eff6ff;
+        }
+
         .gf-action-dialog-trigger:focus-visible {
-            background: #15803d;
-            outline: 3px solid rgba(22, 163, 74, 0.20);
+            outline: 2px solid #0f62fe;
             outline-offset: 2px;
         }
 
@@ -610,7 +655,6 @@ Motivo: Aplicar a hierarquia visual do GestFlow aos botões de cadastro e busca 
         .budget-mode-badge { background:#dcfce7; color:#166534; }
         .commercial-config { display:grid; grid-template-columns:minmax(220px,.55fr) minmax(0,1.45fr); gap:14px; }
         .commercial-note { margin-top:10px; padding:12px 14px; border:1px solid #bfdbfe; border-radius:12px; background:#eff6ff; color:#1e40af; font-size:12px; font-weight:800; line-height:1.45; }
-        .action-button.generator { background:#7c3aed; }
         @media(max-width:720px){.commercial-config{grid-template-columns:1fr}}
 
 
@@ -730,15 +774,14 @@ Motivo: Aplicar a hierarquia visual do GestFlow aos botões de cadastro e busca 
                 </div>
 
                 <div class="budget-header-actions">
-                    <a href="/orcamentos/gerador" class="btn-dark">⚙ Gerador de Orçamentos</a>
-                    <a href="#form-novo-orcamento" class="btn-primary-green">+ Novo Orçamento</a>
+                    <a href="/orcamentos/gerador" class="btn-light budget-secondary-button">Gerador de Orçamentos</a>
+                    <a href="#form-novo-orcamento" class="btn-light budget-start-button">+ Novo Orçamento</a>
                 </div>
             </div>
         </section>
 
         <section class="cards cards-secondary page-section">
             <div class="card stat-card">
-                <div class="card-icon">▣</div>
                 <div class="card-info">
                     <p>{{ resumo_orcamentos.total|default(0, true) }}</p>
                     <h3>Total de orçamentos</h3>
@@ -747,7 +790,6 @@ Motivo: Aplicar a hierarquia visual do GestFlow aos botões de cadastro e busca 
             </div>
 
             <div class="card stat-card">
-                <div class="card-icon">⌁</div>
                 <div class="card-info">
                     <p>{{ resumo_orcamentos.em_acompanhamento|default(0, true) }}</p>
                     <h3>Não finalizados</h3>
@@ -756,7 +798,6 @@ Motivo: Aplicar a hierarquia visual do GestFlow aos botões de cadastro e busca 
             </div>
 
             <div class="card stat-card">
-                <div class="card-icon">✓</div>
                 <div class="card-info">
                     <p>{{ resumo_orcamentos.finalizados|default(0, true) }}</p>
                     <h3>Finalizados</h3>
@@ -1232,7 +1273,7 @@ Motivo: Aplicar a hierarquia visual do GestFlow aos botões de cadastro e busca 
                             </td><td data-column="data">{{ orcamento.data }}</td>
                             <td data-column="prazo_entrega">{{ orcamento.prazo_entrega or '-' }}</td><td data-column="validade">{{ orcamento.validade or '-' }}</td><td data-column="tipo">{{ orcamento.tipo or '-' }}</td>
                             <td data-column="centro_custo">{{ orcamento.centro_custo or '-' }}</td><td data-column="origem">{{ 'Gerador' if orcamento.origem == 'gerador' else 'Manual' }}</td><td data-column="modo_apresentacao">{{ orcamento.modo_apresentacao|default('agrupado', true)|replace('_',' ') }}</td><td data-column="valor_total">{{ orcamento.valor_total }}</td>
-                            <td data-column="acoes"><div class="action-buttons"><a href="/orcamentos/{{ orcamento.id }}" title="Ver orçamento" class="action-button view">🔍</a><a href="/orcamentos/{{ orcamento.id }}/editar" title="Editar orçamento" class="action-button edit">✎</a>{% if orcamento.origem == 'gerador' %}<a href="/orcamentos/{{ orcamento.id }}/gerador/revisao" title="Editar dados do Gerador" class="action-button generator">⚙</a>{% endif %}<form action="/orcamentos/{{ orcamento.id }}/excluir" method="post" onsubmit="return confirm('Tem certeza que deseja excluir este orçamento? A Venda vinculada, se existir, será mantida.');" class="action-form"><button type="submit" title="Excluir orçamento" class="action-button delete">×</button></form><div class="budget-action-menu"><button type="button" class="gf-action-dialog-trigger" title="Mais ações do orçamento" data-gf-action-dialog="orcamento-acoes-{{ orcamento.id }}">⌄</button><dialog class="gf-action-dialog" id="orcamento-acoes-{{ orcamento.id }}"><div class="gf-action-dialog-card"><div class="gf-action-dialog-header"><div><h3>Ações do orçamento</h3><p>{{ orcamento.numero or ('Orçamento ' ~ orcamento.id) }}</p></div><button type="button" class="gf-action-dialog-close" data-gf-action-dialog-close>×</button></div><div class="gf-action-dialog-actions"><button type="button" data-gf-print-url="/orcamentos/{{ orcamento.id }}/imprimir/a4">🖨 Imprimir A4</button><button type="button" data-gf-print-url="/orcamentos/{{ orcamento.id }}/imprimir/cupom">🧾 Imprimir Cupom</button><a href="/whatsapp/pdf/orcamento/{{ orcamento.id }}">📲 Enviar PDF por WhatsApp</a><a href="/orcamentos/{{ orcamento.id }}/gerar/copia">↻ Gerar cópia</a>{% if orcamento.venda_gerada_id %}<a href="/vendas/{{ orcamento.venda_gerada_id }}">✓ Abrir venda gerada</a>{% else %}<span class="gf-action-dialog-disabled">🛒 A Venda será gerada ao finalizar</span>{% endif %}<a href="/orcamentos/{{ orcamento.id }}?gerar=os">🛠 Gerar OS</a></div></div></dialog></div></div></td>
+                            <td data-column="acoes"><div class="action-buttons"><a href="/orcamentos/{{ orcamento.id }}" title="Ver orçamento" aria-label="Ver orçamento" class="action-button view">⌕</a><a href="/orcamentos/{{ orcamento.id }}/editar" title="Editar orçamento" aria-label="Editar orçamento" class="action-button edit">✎</a>{% if orcamento.origem == 'gerador' %}<a href="/orcamentos/{{ orcamento.id }}/gerador/revisao" title="Editar dados do Gerador" aria-label="Editar dados do Gerador" class="action-button generator">⚙</a>{% endif %}<form action="/orcamentos/{{ orcamento.id }}/excluir" method="post" onsubmit="return confirm('Tem certeza que deseja excluir este orçamento? A Venda vinculada, se existir, será mantida.');" class="action-form"><button type="submit" title="Excluir orçamento" aria-label="Excluir orçamento" class="action-button delete">×</button></form><div class="budget-action-menu"><button type="button" class="gf-action-dialog-trigger" title="Mais ações do orçamento" aria-label="Mais ações do orçamento" data-gf-action-dialog="orcamento-acoes-{{ orcamento.id }}">⌄</button><dialog class="gf-action-dialog" id="orcamento-acoes-{{ orcamento.id }}"><div class="gf-action-dialog-card"><div class="gf-action-dialog-header"><div><h3>Ações do orçamento</h3><p>{{ orcamento.numero or ('Orçamento ' ~ orcamento.id) }}</p></div><button type="button" class="gf-action-dialog-close" data-gf-action-dialog-close>×</button></div><div class="gf-action-dialog-actions"><button type="button" data-gf-print-url="/orcamentos/{{ orcamento.id }}/imprimir/a4">🖨 Imprimir A4</button><button type="button" data-gf-print-url="/orcamentos/{{ orcamento.id }}/imprimir/cupom">🧾 Imprimir Cupom</button><a href="/whatsapp/pdf/orcamento/{{ orcamento.id }}">📲 Enviar PDF por WhatsApp</a><a href="/orcamentos/{{ orcamento.id }}/gerar/copia">↻ Gerar cópia</a>{% if orcamento.venda_gerada_id %}<a href="/vendas/{{ orcamento.venda_gerada_id }}">✓ Abrir venda gerada</a>{% else %}<span class="gf-action-dialog-disabled">🛒 A Venda será gerada ao finalizar</span>{% endif %}<a href="/orcamentos/{{ orcamento.id }}?gerar=os">🛠 Gerar OS</a></div></div></dialog></div></div></td>
                         </tr>{% endfor %}{% else %}<tr><td colspan="14" class="empty-table empty-table-box"><div class="empty-table-content"><div class="empty-table-icon">▣</div><strong>Nenhum orçamento encontrado.</strong><span>Revise os filtros ou cadastre um novo orçamento.</span></div></td></tr>{% endif %}
                     </tbody>
                 </table>
