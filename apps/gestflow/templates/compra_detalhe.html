@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\compra_detalhe.html
-Último recode: 2026-08-21 06:43 (America/Bahia)
-Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, preservando o conteúdo funcional validado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -55,8 +55,8 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     <p class="page-subtitle">Detalhes da compra e do seu fluxo de recebimento.</p>
                 </div>
                 <div class="client-toolbar">
-                    <a href="/estoque/compras" class="btn-light">Voltar</a>
-                    {% if not compra.status_finalizado %}<a href="/estoque/compras/{{ compra.id }}/editar" class="btn-primary-green">Editar compra</a>{% endif %}
+                    <a href="/estoque/compras" class="gf-action-secondary btn-light">Voltar</a>
+                    {% if not compra.status_finalizado %}<a href="/estoque/compras/{{ compra.id }}/editar" class="gf-action-secondary btn-primary-green">Editar compra</a>{% endif %}
                 </div>
             </div>
         </section>
@@ -85,7 +85,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
         {% if not compra.status_finalizado %}<section class="panel page-section">
             <div class="form-actions">
                 <form action="/estoque/compras/{{ compra.id }}/excluir" method="post" onsubmit="return confirm('Excluir esta compra ainda não finalizada?');">
-                    <button type="submit" class="action-button delete" style="width:auto;padding:0 16px;">Excluir compra</button>
+                    <button type="submit" class="gf-action-danger action-button delete" style="width:auto;padding:0 16px;">Excluir compra</button>
                 </form>
             </div>
         </section>{% endif %}

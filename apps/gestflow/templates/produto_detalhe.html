@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\produto_detalhe.html
-Último recode: 2026-08-21 06:43 (America/Bahia)
-Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, preservando o conteúdo funcional validado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -139,9 +139,9 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     <p class="page-subtitle">Consulte dados cadastrais, ficha técnica, CMV, capacidade e histórico de produção.</p>
                 </div>
                 <div class="client-toolbar">
-                    {% if tem_composicao %}<a href="/produtos/{{ produto.id }}/producao" class="btn-primary-green">Produzir produto</a>{% endif %}
-                    <a href="/produtos/{{ produto.id }}/editar" class="btn-light">Editar produto</a>
-                    <a href="/produtos" class="btn-dark">Voltar para Produtos</a>
+                    {% if tem_composicao %}<a href="/produtos/{{ produto.id }}/producao" class="gf-action-start btn-primary-green">Produzir produto</a>{% endif %}
+                    <a href="/produtos/{{ produto.id }}/editar" class="gf-action-secondary btn-light">Editar produto</a>
+                    <a href="/produtos" class="gf-action-secondary btn-dark">Voltar para Produtos</a>
                 </div>
             </div>
         </section>
@@ -179,7 +179,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     <h3 class="detail-section-title">Componentes e insumos</h3>
                     <p class="page-subtitle">Quantidade e custo necessários para produzir uma unidade.</p>
                 </div>
-                <a href="/produtos/{{ produto.id }}/editar#ficha-tecnica" class="btn-light">Editar ficha técnica</a>
+                <a href="/produtos/{{ produto.id }}/editar#ficha-tecnica" class="gf-action-secondary btn-light">Editar ficha técnica</a>
             </div>
 
             {% if itens_composicao %}
@@ -235,7 +235,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
         <section class="panel page-section">
             <div class="panel-header page-header">
                 <div><span class="page-kicker">Produção</span><h3 class="detail-section-title">Histórico de produção</h3><p class="page-subtitle">Últimas produções registradas para este produto.</p></div>
-                {% if tem_composicao %}<a href="/produtos/{{ produto.id }}/producao" class="btn-primary-green">Nova produção</a>{% endif %}
+                {% if tem_composicao %}<a href="/produtos/{{ produto.id }}/producao" class="gf-action-start btn-primary-green">Nova produção</a>{% endif %}
             </div>
             {% if historico_producao %}
                 <div class="table-shell">

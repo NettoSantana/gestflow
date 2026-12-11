@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\orcamento_gerador.html
-Último recode: 2026-11-14 06:47:08 (America/Bahia)
-Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -1341,9 +1341,9 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
 
                 <div class="budget-header-actions">
                     {% if revisao and orcamento %}
-                        <a href="/orcamentos/{{ orcamento.id }}" class="btn-light">Voltar ao orçamento</a>
+                        <a href="/orcamentos/{{ orcamento.id }}" class="gf-action-secondary btn-light">Voltar ao orçamento</a>
                     {% else %}
-                        <a href="/orcamentos" class="btn-light">Voltar para orçamentos</a>
+                        <a href="/orcamentos" class="gf-action-secondary btn-light">Voltar para orçamentos</a>
                     {% endif %}
                 </div>
             </div>
@@ -1480,7 +1480,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                         <div class="form-group">
                             <div class="gerador-label-action">
                                 <label for="gerador_escopo">Escopo do serviço</label>
-                                <button type="button" class="btn-dark btn-compact" onclick="gerarEscopoAutomatico()">Gerar escopo</button>
+                                <button type="button" class="gf-action-start btn-dark btn-compact" onclick="gerarEscopoAutomatico()">Gerar escopo</button>
                             </div>
                             <textarea id="gerador_escopo" data-budget-rich name="gerador_escopo" class="form-control textarea-control escopo-tecnico-control" placeholder="Descreva o que será executado. Essa informação pode aparecer no orçamento do cliente.">{{ gerador_inicial.escopo|default('') }}</textarea>
                         </div>
@@ -1492,13 +1492,13 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                                 <h3>Composição do serviço</h3>
                                 <p class="page-subtitle">Separe o orçamento por atividades. Cada atividade pode ter materiais, mão de obra, adicionais e custos próprios.</p>
                             </div>
-                            <button type="button" class="btn-primary-green" onclick="adicionarAtividade()">+ Adicionar atividade</button>
+                            <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarAtividade()">+ Adicionar atividade</button>
                         </div>
 
                         <div id="atividades-body" class="gerador-atividades-lista"></div>
 
                         <div class="gerador-table-actions">
-                            <button type="button" class="btn-primary-green" onclick="adicionarAtividade()">+ Adicionar atividade</button>
+                            <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarAtividade()">+ Adicionar atividade</button>
                             <span>Feche as atividades concluídas para manter o Gerador compacto. O custo continua sendo somado normalmente.</span>
                         </div>
                     </section>
@@ -1509,7 +1509,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                                 <h3>Custos gerais do serviço</h3>
                                 <p class="page-subtitle">Use apenas para custos que pertencem ao orçamento inteiro, como hospedagem, mobilização, ART, frete geral ou locações compartilhadas.</p>
                             </div>
-                            <button type="button" class="btn-primary-green" onclick="adicionarCustoGeral()">+ Custo geral</button>
+                            <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarCustoGeral()">+ Custo geral</button>
                         </div>
 
                         <div class="table-shell">
@@ -1526,7 +1526,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                         </div>
 
                         <div class="gerador-table-actions">
-                            <button type="button" class="btn-primary-green" onclick="adicionarCustoGeral()">+ Adicionar custo geral</button>
+                            <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarCustoGeral()">+ Adicionar custo geral</button>
                             <span>Custos lançados aqui entram uma única vez no orçamento e não são duplicados entre atividades.</span>
                         </div>
                     </section>
@@ -1642,8 +1642,8 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                         <div class="gerador-indicador"><span>Margem real depois dos impostos</span><strong id="res-margem">0,00%</strong></div>
 
                         <div class="gerador-final-actions">
-                            <button type="submit" class="btn-primary-green">{{ 'Atualizar orçamento' if revisao else 'Gerar orçamento' }}</button>
-                            {% if revisao and orcamento %}<a href="/orcamentos/{{ orcamento.id }}/gerador/historico" class="btn-light">Histórico</a>{% else %}<button type="button" class="btn-light" onclick="window.location.href='/orcamentos'">Cancelar</button>{% endif %}
+                            <button type="submit" class="gf-action-confirm btn-primary-green">{{ 'Atualizar orçamento' if revisao else 'Gerar orçamento' }}</button>
+                            {% if revisao and orcamento %}<a href="/orcamentos/{{ orcamento.id }}/gerador/historico" class="gf-action-secondary btn-light">Histórico</a>{% else %}<button type="button" class="gf-action-secondary btn-light" onclick="window.location.href='/orcamentos'">Cancelar</button>{% endif %}
                         </div>
                     </div>
                 </aside>
@@ -1777,8 +1777,8 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
             </div>
             <div id="novo-material-erro" class="quick-modal-error"></div>
             <div class="quick-modal-actions">
-                <button type="button" class="btn-light" onclick="fecharModalMaterial()">Cancelar</button>
-                <button type="button" class="btn-primary-green" onclick="salvarMaterialRapido()">Salvar material</button>
+                <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalMaterial()">Cancelar</button>
+                <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarMaterialRapido()">Salvar material</button>
             </div>
         </div>
     </div>
@@ -1805,8 +1805,8 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
             </div>
             <div id="novo-funcionario-erro" class="quick-modal-error"></div>
             <div class="quick-modal-actions">
-                <button type="button" class="btn-light" onclick="fecharModalFuncionario()">Cancelar</button>
-                <button type="button" class="btn-primary-green" onclick="salvarFuncionarioRapidoGerador()">Salvar funcionário</button>
+                <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalFuncionario()">Cancelar</button>
+                <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarFuncionarioRapidoGerador()">Salvar funcionário</button>
             </div>
         </div>
     </div>
@@ -2179,8 +2179,8 @@ function adicionarAtividade(dados = {}, expandir = true) {
             </button>
             <div class="gerador-atividade-acoes">
                 <div class="gerador-atividade-custo"><span>Custo total da atividade</span><strong class="atividade-total">R$ 0,00</strong></div>
-                <button type="button" class="gerador-atividade-btn" onclick="duplicarAtividade(this)">Duplicar</button>
-                <button type="button" class="gerador-atividade-btn excluir" onclick="removerAtividade(this)">Excluir</button>
+                <button type="button" class="gf-action-secondary gerador-atividade-btn" onclick="duplicarAtividade(this)">Duplicar</button>
+                <button type="button" class="gf-action-danger gerador-atividade-btn excluir" onclick="removerAtividade(this)">Excluir</button>
                 <button type="button" class="gerador-atividade-btn gerador-atividade-chevron" onclick="alternarAtividade(this)" aria-label="Abrir ou fechar atividade">⌄</button>
             </div>
         </div>
@@ -2207,7 +2207,7 @@ function adicionarAtividade(dados = {}, expandir = true) {
             <div class="gerador-atividade-subsecao">
                 <div class="gerador-atividade-subheader">
                     <div><h4>Materiais</h4><p>Materiais utilizados somente nesta atividade.</p></div>
-                    <button type="button" class="btn-primary-green" onclick="adicionarMaterial({}, '${textoSeguro(atividadeId)}')">+ Material</button>
+                    <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarMaterial({}, '${textoSeguro(atividadeId)}')">+ Material</button>
                 </div>
                 <div class="table-shell">
                     <table class="client-table gerador-table">
@@ -2220,7 +2220,7 @@ function adicionarAtividade(dados = {}, expandir = true) {
             <div class="gerador-atividade-subsecao">
                 <div class="gerador-atividade-subheader">
                     <div><h4>Mão de obra</h4><p>Alimentação e transporte usam: dia = 1, semana = 5 dias e mês = 22 dias.</p></div>
-                    <button type="button" class="btn-primary-green" onclick="adicionarMaoObra({}, '${textoSeguro(atividadeId)}')">+ Mão de obra</button>
+                    <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarMaoObra({}, '${textoSeguro(atividadeId)}')">+ Mão de obra</button>
                 </div>
                 <div class="table-shell">
                     <table class="client-table gerador-table">
@@ -2233,7 +2233,7 @@ function adicionarAtividade(dados = {}, expandir = true) {
             <div class="gerador-atividade-subsecao">
                 <div class="gerador-atividade-subheader">
                     <div><h4>Adicionais de mão de obra</h4><p>Hora extra, periculosidade, insalubridade e trabalhos especiais desta atividade.</p></div>
-                    <button type="button" class="btn-primary-green" onclick="adicionarAdicionalMaoObra({}, '${textoSeguro(atividadeId)}')">+ Adicional</button>
+                    <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarAdicionalMaoObra({}, '${textoSeguro(atividadeId)}')">+ Adicional</button>
                 </div>
                 <div class="atividade-adicionais-body adicionais-mao-obra-lista"></div>
             </div>
@@ -2241,7 +2241,7 @@ function adicionarAtividade(dados = {}, expandir = true) {
             <div class="gerador-atividade-subsecao">
                 <div class="gerador-atividade-subheader">
                     <div><h4>Outros custos da atividade</h4><p>Locação, ferramenta, frete específico, consumíveis ou custos que pertencem somente a esta atividade.</p></div>
-                    <button type="button" class="btn-primary-green" onclick="adicionarCusto({}, '${textoSeguro(atividadeId)}')">+ Custo</button>
+                    <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarCusto({}, '${textoSeguro(atividadeId)}')">+ Custo</button>
                 </div>
                 <div class="table-shell">
                     <table class="client-table gerador-table">

@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\equipamentos.html
-Último recode: 2026-08-22 00:35 (America/Bahia)
-Motivo: Vincular explicitamente a tabela principal ao componente padronizado de Busca avançada, Colunas e Mais ações no mesmo padrão de Orçamentos.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -25,7 +25,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     <h3 class="page-title">Equipamentos</h3>
                     <p class="page-subtitle">Cadastre equipamentos por cliente, gere QR Code e acompanhe o histórico de manutenções.</p>
                 </div>
-                <a href="#novo-equipamento" class="btn-primary-green">+ Novo equipamento</a>
+                <a href="#novo-equipamento" class="gf-action-start btn-primary-green">+ Novo equipamento</a>
             </div>
         </section>
 
@@ -57,7 +57,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     <div class="form-group"><label>Status</label><select name="status" class="form-control"><option value="ativo">Ativo</option><option value="manutencao">Em manutenção</option><option value="inativo">Inativo</option><option value="baixado">Baixado</option></select></div>
                     <div class="form-group form-span-2"><label>Observações</label><textarea name="observacoes" class="form-control textarea-control"></textarea></div>
                 </div>
-                <div class="form-actions"><button class="btn-primary-green" type="submit">Salvar equipamento</button></div>
+                <div class="form-actions"><button class="gf-action-confirm btn-primary-green" type="submit">Salvar equipamento</button></div>
             </form>
         </section>
 
@@ -66,8 +66,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
             <form method="get" class="client-toolbar" style="margin-bottom:14px;">
                 <input name="busca" class="form-control client-search" placeholder="Buscar equipamento" value="{{ busca or '' }}">
                 <select name="status" class="form-control" style="max-width:180px;"><option value="" {% if not status %}selected{% endif %}>Todos</option><option value="ativo" {% if status=='ativo' %}selected{% endif %}>Ativos</option><option value="manutencao" {% if status=='manutencao' %}selected{% endif %}>Em manutenção</option><option value="inativo" {% if status=='inativo' %}selected{% endif %}>Inativos</option><option value="baixado" {% if status=='baixado' %}selected{% endif %}>Baixados</option></select>
-                <button type="submit" class="btn-dark">Filtrar</button>
-                <a href="/equipamentos" class="btn-light">Limpar</a>
+                <button type="submit" class="gf-action-secondary btn-dark">Filtrar</button>
+                <a href="/equipamentos" class="gf-action-secondary btn-light">Limpar</a>
             </form>
             <div class="table-shell">
                 <table class="client-table" data-gf-lista-principal="sim">
@@ -84,10 +84,10 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                             <td>{% if equipamento.token_qrcode %}<img src="/os/equipamento/{{ equipamento.token_qrcode }}/qrcode.svg" alt="QR" class="equipamento-mini-qr">{% else %}-{% endif %}</td>
                             <td>
                                 <div class="action-buttons">
-                                    <a href="/equipamentos/{{ equipamento.id }}" title="Ver equipamento" aria-label="Ver equipamento" class="action-button view">🔍</a>
-                                    <a href="/equipamentos/{{ equipamento.id }}/editar" title="Editar equipamento" aria-label="Editar equipamento" class="action-button edit">✎</a>
+                                    <a href="/equipamentos/{{ equipamento.id }}" title="Ver equipamento" aria-label="Ver equipamento" class="gf-action-secondary action-button view">🔍</a>
+                                    <a href="/equipamentos/{{ equipamento.id }}/editar" title="Editar equipamento" aria-label="Editar equipamento" class="gf-action-secondary action-button edit">✎</a>
                                     <form action="/equipamentos/{{ equipamento.id }}/excluir" method="post" onsubmit="return confirm('Tem certeza que deseja excluir este equipamento? Ele será baixado da lista principal e o histórico será preservado.');" class="action-form">
-                                        <button type="submit" title="Excluir equipamento" aria-label="Excluir equipamento" class="action-button delete">×</button>
+                                        <button type="submit" title="Excluir equipamento" aria-label="Excluir equipamento" class="gf-action-danger action-button delete">×</button>
                                     </form>
                                 </div>
                             </td>

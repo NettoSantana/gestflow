@@ -1,7 +1,7 @@
 <!--
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\fiscal.html
-Último recode: 2026-11-26 05:22:02 (America/Bahia)
-Motivo: Exibir os formulários RTC e os resultados no laboratório NFS-e.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 -->
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -30,7 +30,7 @@ Motivo: Exibir os formulários RTC e os resultados no laboratório NFS-e.
                     <h3 class="page-title">{{ secao_info.titulo }}</h3>
                     <p class="page-subtitle">{{ secao_info.subtitulo }}</p>
                 </div>
-                {% if secao_fiscal %}<div class="fiscal-actions"><a class="fiscal-button-secondary" href="/fiscal">Voltar ao painel fiscal</a></div>{% endif %}
+                {% if secao_fiscal %}<div class="fiscal-actions"><a class="gf-action-secondary fiscal-button-secondary" href="/fiscal">Voltar ao painel fiscal</a></div>{% endif %}
             </div>
         </section>
 
@@ -56,7 +56,7 @@ Motivo: Exibir os formulários RTC e os resultados no laboratório NFS-e.
                     {% if documentos %}
                     <div class="fiscal-table-wrap"><table class="fiscal-table"><thead><tr><th>Tipo</th><th>Origem</th><th>Cliente</th><th>Série</th><th>Número</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead><tbody>
                     {% for documento in documentos[:12] %}
-                        <tr><td>{{ documento.tipo_nome }}</td><td>{{ documento.origem_tipo|replace('_',' ')|title }} {{ documento.origem_numero or '' }}</td><td>{{ documento.cliente_nome or '-' }}</td><td>{{ documento.serie or '-' }}</td><td>{{ documento.numero or '-' }}</td><td>R$ {{ documento.valor_total or '0,00' }}</td><td><span class="fiscal-status {{ documento.status }}">{{ documento.status_nome }}</span></td><td>{% if documento.status in ['rascunho','rejeitada'] %}<form action="/fiscal/documentos/{{ documento.id }}/cancelar" method="post"><input type="hidden" name="fiscal_retorno" value="{{ secao_fiscal }}"><button class="fiscal-button-danger" type="submit">Cancelar</button></form>{% else %}-{% endif %}</td></tr>
+                        <tr><td>{{ documento.tipo_nome }}</td><td>{{ documento.origem_tipo|replace('_',' ')|title }} {{ documento.origem_numero or '' }}</td><td>{{ documento.cliente_nome or '-' }}</td><td>{{ documento.serie or '-' }}</td><td>{{ documento.numero or '-' }}</td><td>R$ {{ documento.valor_total or '0,00' }}</td><td><span class="fiscal-status {{ documento.status }}">{{ documento.status_nome }}</span></td><td>{% if documento.status in ['rascunho','rejeitada'] %}<form action="/fiscal/documentos/{{ documento.id }}/cancelar" method="post"><input type="hidden" name="fiscal_retorno" value="{{ secao_fiscal }}"><button class="gf-action-danger fiscal-button-danger" type="submit">Cancelar</button></form>{% else %}-{% endif %}</td></tr>
                     {% endfor %}
                     </tbody></table></div>
                     {% else %}<div class="fiscal-empty"><strong>Nenhum documento fiscal</strong>As notas aparecerão aqui depois que os primeiros rascunhos forem criados.</div>{% endif %}
@@ -64,7 +64,7 @@ Motivo: Exibir os formulários RTC e os resultados no laboratório NFS-e.
                 <aside>
                     <section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>Situação fiscal</h3><p>Resumo da preparação da empresa para emissão.</p></div></div>
                         <div class="fiscal-config-summary"><div class="fiscal-config-item"><span>Ambiente</span><strong>{{ 'Produção' if configuracao.ambiente == 'producao' else 'Homologação' }}</strong></div><div class="fiscal-config-item"><span>Provedor</span><strong>{{ configuracao.provedor or 'Não configurado' }}</strong></div><div class="fiscal-config-item"><span>Certificado</span><strong>{{ configuracao.certificado_status|replace('_',' ')|title }}</strong></div><div class="fiscal-config-item"><span>Tipo</span><strong>{{ configuracao.certificado_tipo or 'A1' }}</strong></div></div>
-                        <div class="fiscal-actions" style="margin-top:16px"><a class="fiscal-button-secondary" href="/fiscal/certificado-digital">Certificado digital</a><a class="fiscal-button-secondary" href="/fiscal/configuracoes">Configurações</a></div>
+                        <div class="fiscal-actions" style="margin-top:16px"><a class="gf-action-secondary fiscal-button-secondary" href="/fiscal/certificado-digital">Certificado digital</a><a class="gf-action-secondary fiscal-button-secondary" href="/fiscal/configuracoes">Configurações</a></div>
                     </section>
                 </aside>
             </div>
@@ -74,10 +74,10 @@ Motivo: Exibir os formulários RTC e os resultados no laboratório NFS-e.
                 <div class="fiscal-panel-header"><div><h3>Laboratório de NFS-e — sem emissão</h3><p>Dados integralmente fictícios. Não cria notas, não usa certificado e não altera o financeiro.</p></div><span class="fiscal-badge warning">SIMULAÇÃO</span></div>
                 <div class="fiscal-alert info">{{ laboratorio_nfse.aviso }}</div>
                 <div class="fiscal-actions">
-                    <a class="fiscal-button-secondary" href="/fiscal/nfse-laboratorio?cenario=aceita">Simular aceite</a>
-                    <a class="fiscal-button-secondary" href="/fiscal/nfse-laboratorio?cenario=rejeitada">Simular rejeição</a>
-                    <a class="fiscal-button-secondary" href="/fiscal/nfse-laboratorio?cenario=cancelada">Simular cancelamento</a>
-                    <a class="fiscal-button" href="/fiscal/nfse-laboratorio/xml">Baixar XML de demonstração</a>
+                    <a class="gf-action-secondary fiscal-button-secondary" href="/fiscal/nfse-laboratorio?cenario=aceita">Simular aceite</a>
+                    <a class="gf-action-secondary fiscal-button-secondary" href="/fiscal/nfse-laboratorio?cenario=rejeitada">Simular rejeição</a>
+                    <a class="gf-action-secondary fiscal-button-secondary" href="/fiscal/nfse-laboratorio?cenario=cancelada">Simular cancelamento</a>
+                    <a class="gf-action-secondary fiscal-button" href="/fiscal/nfse-laboratorio/xml">Baixar XML de demonstração</a>
                 </div>
                 <div class="fiscal-config-summary"><div class="fiscal-config-item"><span>Retorno simulado</span><strong>{{ laboratorio_nfse.simulacao.codigo }}</strong></div><div class="fiscal-config-item"><span>Validação XSD oficial</span><strong>{{ 'Aprovada localmente' if laboratorio_nfse.xsd.executada and laboratorio_nfse.xsd.aprovada else 'Pendente / não aprovada' }}</strong></div></div>
                 <p>{{ laboratorio_nfse.simulacao.mensagem }}</p><p>{{ laboratorio_nfse.xsd.mensagem }}</p>
@@ -91,15 +91,15 @@ Motivo: Exibir os formulários RTC e os resultados no laboratório NFS-e.
                     </select>
                     <p><label for="rtc-json">Operação de teste no formato JSON da calculadora selecionada</label></p>
                     <textarea id="rtc-json" name="json_rtc" rows="8" style="width:100%" required></textarea>
-                    <button class="fiscal-button" type="submit" name="operacao" value="calcular">Calcular</button>
+                    <button class="gf-action-secondary fiscal-button" type="submit" name="operacao" value="calcular">Calcular</button>
                 </form>
                 <hr class="fiscal-separator">
                 <h3>Validação XML e DANFSe</h3>
                 <form method="post" action="{{ url_for('executar_rtc_laboratorio') }}">
                     <label for="rtc-xml">XML de teste (DPS ou NFS-e). Para gerar o PDF, use uma NFS-e completa de homologação.</label>
                     <textarea id="rtc-xml" name="xml_rtc" rows="8" style="width:100%" required></textarea>
-                    <button class="fiscal-button-secondary" type="submit" name="operacao" value="validar">Validar XML</button>
-                    <button class="fiscal-button" type="submit" name="operacao" value="pdf">Baixar DANFSe de teste</button>
+                    <button class="gf-action-secondary fiscal-button-secondary" type="submit" name="operacao" value="validar">Validar XML</button>
+                    <button class="gf-action-secondary fiscal-button" type="submit" name="operacao" value="pdf">Baixar DANFSe de teste</button>
                 </form>
                 {% if resultado_rtc %}
                     <h3>Resultado</h3>
@@ -120,24 +120,24 @@ Motivo: Exibir os formulários RTC e os resultados no laboratório NFS-e.
                                 <div class="fiscal-field"><label for="fiscal_origem_tipo">Origem</label><select id="fiscal_origem_tipo" name="fiscal_origem_tipo">{% if tipo_filtro == 'nfse' %}<option value="ordem_servico">Ordem de Serviço</option><option value="venda">Venda</option>{% else %}<option value="venda">Venda</option>{% endif %}</select></div>
                                 <div class="fiscal-field"><label for="fiscal_origem_id">Operação finalizada</label><select id="fiscal_origem_id" name="fiscal_origem_id" required><option value="">Selecione</option>{% for venda in origens.vendas %}<option value="{{ venda.id }}" data-origem="venda">Venda {{ venda.numero or venda.id }} - {{ venda.cliente or 'Cliente não informado' }} - R$ {{ venda.valor_total or '0,00' }}</option>{% endfor %}{% for ordem in origens.ordens_servico %}<option value="{{ ordem.id }}" data-origem="ordem_servico">OS {{ ordem.numero or ordem.id }} - {{ ordem.cliente or 'Cliente não informado' }} - R$ {{ ordem.valor_total or '0,00' }}</option>{% endfor %}</select></div>
                             </div>
-                            <div class="fiscal-actions" style="margin-top:16px;justify-content:flex-end"><button class="fiscal-button" type="submit">Criar rascunho</button></div>
+                            <div class="fiscal-actions" style="margin-top:16px;justify-content:flex-end"><button class="gf-action-start fiscal-button" type="submit">Criar rascunho</button></div>
                         </form>
                     </section>
                     <section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>{{ secao_info.titulo }}</h3><p>Documentos preparados e seus respectivos estados.</p></div></div>
-                        {% if documentos %}<div class="fiscal-table-wrap"><table class="fiscal-table"><thead><tr><th>Origem</th><th>Cliente</th><th>Série</th><th>Número</th><th>Valor</th><th>Status</th><th>Mensagem</th><th>Ações</th></tr></thead><tbody>{% for documento in documentos %}<tr><td>{{ documento.origem_tipo|replace('_',' ')|title }} {{ documento.origem_numero or '' }}</td><td>{{ documento.cliente_nome or '-' }}</td><td>{{ documento.serie or '-' }}</td><td>{{ documento.numero or '-' }}</td><td>R$ {{ documento.valor_total or '0,00' }}</td><td><span class="fiscal-status {{ documento.status }}">{{ documento.status_nome }}</span></td><td>{{ documento.mensagem_status or '-' }}</td><td>{% if documento.status in ['rascunho','rejeitada'] %}<form action="/fiscal/documentos/{{ documento.id }}/cancelar" method="post"><input type="hidden" name="fiscal_retorno" value="{{ secao_fiscal }}"><button class="fiscal-button-danger" type="submit">Cancelar</button></form>{% else %}-{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="fiscal-empty"><strong>Nenhum documento nesta área</strong>Crie o primeiro rascunho usando uma operação finalizada.</div>{% endif %}
+                        {% if documentos %}<div class="fiscal-table-wrap"><table class="fiscal-table"><thead><tr><th>Origem</th><th>Cliente</th><th>Série</th><th>Número</th><th>Valor</th><th>Status</th><th>Mensagem</th><th>Ações</th></tr></thead><tbody>{% for documento in documentos %}<tr><td>{{ documento.origem_tipo|replace('_',' ')|title }} {{ documento.origem_numero or '' }}</td><td>{{ documento.cliente_nome or '-' }}</td><td>{{ documento.serie or '-' }}</td><td>{{ documento.numero or '-' }}</td><td>R$ {{ documento.valor_total or '0,00' }}</td><td><span class="fiscal-status {{ documento.status }}">{{ documento.status_nome }}</span></td><td>{{ documento.mensagem_status or '-' }}</td><td>{% if documento.status in ['rascunho','rejeitada'] %}<form action="/fiscal/documentos/{{ documento.id }}/cancelar" method="post"><input type="hidden" name="fiscal_retorno" value="{{ secao_fiscal }}"><button class="gf-action-danger fiscal-button-danger" type="submit">Cancelar</button></form>{% else %}-{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="fiscal-empty"><strong>Nenhum documento nesta área</strong>Crie o primeiro rascunho usando uma operação finalizada.</div>{% endif %}
                     </section>
                 </div>
-                <aside><section class="fiscal-panel"><h3>Antes de transmitir</h3><p>A transmissão continuará bloqueada até a integração com o provedor fiscal e a validação do certificado digital.</p>{% if tipo_filtro == 'nfse' and usuario_eh_admin_empresa %}<div class="fiscal-actions" style="margin-top:14px"><a class="fiscal-button-secondary" href="/fiscal/nfse-laboratorio">Abrir laboratório NFS-e (sem emissão)</a></div>{% endif %}<div class="fiscal-config-summary"><div class="fiscal-config-item"><span>Ambiente</span><strong>{{ 'Produção' if configuracao.ambiente == 'producao' else 'Homologação' }}</strong></div><div class="fiscal-config-item"><span>Certificado</span><strong>{{ configuracao.certificado_status|replace('_',' ')|title }}</strong></div></div></section></aside>
+                <aside><section class="fiscal-panel"><h3>Antes de transmitir</h3><p>A transmissão continuará bloqueada até a integração com o provedor fiscal e a validação do certificado digital.</p>{% if tipo_filtro == 'nfse' and usuario_eh_admin_empresa %}<div class="fiscal-actions" style="margin-top:14px"><a class="gf-action-secondary fiscal-button-secondary" href="/fiscal/nfse-laboratorio">Abrir laboratório NFS-e (sem emissão)</a></div>{% endif %}<div class="fiscal-config-summary"><div class="fiscal-config-item"><span>Ambiente</span><strong>{{ 'Produção' if configuracao.ambiente == 'producao' else 'Homologação' }}</strong></div><div class="fiscal-config-item"><span>Certificado</span><strong>{{ configuracao.certificado_status|replace('_',' ')|title }}</strong></div></div></section></aside>
             </div>
 
         {% elif secao_info.grupo == 'compras' %}
-            <section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>Notas recebidas</h3><p>Esta área será a entrada das notas fiscais de fornecedores.</p></div><a class="fiscal-button" href="/fiscal/importar-xml">Importar XML</a></div><div class="fiscal-empty"><strong>Nenhuma nota de compra importada</strong>Na próxima etapa, o XML recebido poderá alimentar fornecedor, produtos, estoque e financeiro sem digitação duplicada.</div></section>
+            <section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>Notas recebidas</h3><p>Esta área será a entrada das notas fiscais de fornecedores.</p></div><a class="gf-action-confirm fiscal-button" href="/fiscal/importar-xml">Importar XML</a></div><div class="fiscal-empty"><strong>Nenhuma nota de compra importada</strong>Na próxima etapa, o XML recebido poderá alimentar fornecedor, produtos, estoque e financeiro sem digitação duplicada.</div></section>
 
         {% elif secao_fiscal == 'importar-xml' %}
-            <section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>Importar XML de NF-e</h3><p>Prepare a entrada de uma nota fiscal recebida de fornecedor.</p></div></div><div class="fiscal-dropzone"><strong>Selecione o arquivo XML</strong><p>A leitura automática do XML e a geração de estoque/financeiro serão implementadas na etapa de integração fiscal.</p><div class="fiscal-field" style="max-width:520px;margin:0 auto"><input type="file" accept=".xml" disabled></div><div class="fiscal-actions" style="justify-content:center;margin-top:14px"><button class="fiscal-button" type="button" disabled>Analisar XML</button></div></div></section>
+            <section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>Importar XML de NF-e</h3><p>Prepare a entrada de uma nota fiscal recebida de fornecedor.</p></div></div><div class="fiscal-dropzone"><strong>Selecione o arquivo XML</strong><p>A leitura automática do XML e a geração de estoque/financeiro serão implementadas na etapa de integração fiscal.</p><div class="fiscal-field" style="max-width:520px;margin:0 auto"><input type="file" accept=".xml" disabled></div><div class="fiscal-actions" style="justify-content:center;margin-top:14px"><button class="gf-action-secondary fiscal-button" type="button" disabled>Analisar XML</button></div></div></section>
 
         {% elif secao_fiscal == 'certificado-digital' %}
-            <div class="fiscal-grid"><section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>Certificado A1</h3><p>Dados de identificação do certificado que será usado pelo provedor fiscal.</p></div><span class="fiscal-badge warning">{{ configuracao.certificado_status|replace('_',' ')|title }}</span></div>{% if usuario_eh_admin_empresa %}<form action="/fiscal/configuracoes" method="post"><input type="hidden" name="fiscal_retorno" value="certificado-digital"><div class="fiscal-form-grid"><div class="fiscal-field full"><label for="fiscal_certificado_titular">Titular</label><input id="fiscal_certificado_titular" name="fiscal_certificado_titular" type="text" value="{{ configuracao.certificado_titular or '' }}"></div><div class="fiscal-field"><label for="fiscal_certificado_cnpj">CNPJ</label><input id="fiscal_certificado_cnpj" name="fiscal_certificado_cnpj" type="text" value="{{ configuracao.certificado_cnpj or '' }}"></div><div class="fiscal-field"><label for="fiscal_certificado_validade">Validade</label><input id="fiscal_certificado_validade" name="fiscal_certificado_validade" type="date" value="{{ configuracao.certificado_validade or '' }}"></div></div><div class="fiscal-actions" style="margin-top:16px;justify-content:flex-end"><button class="fiscal-button" type="submit">Salvar dados</button></div></form>{% else %}<div class="fiscal-alert info">Somente administradores podem alterar os dados do certificado.</div>{% endif %}</section><aside>
+            <div class="fiscal-grid"><section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>Certificado A1</h3><p>Dados de identificação do certificado que será usado pelo provedor fiscal.</p></div><span class="fiscal-badge warning">{{ configuracao.certificado_status|replace('_',' ')|title }}</span></div>{% if usuario_eh_admin_empresa %}<form action="/fiscal/configuracoes" method="post"><input type="hidden" name="fiscal_retorno" value="certificado-digital"><div class="fiscal-form-grid"><div class="fiscal-field full"><label for="fiscal_certificado_titular">Titular</label><input id="fiscal_certificado_titular" name="fiscal_certificado_titular" type="text" value="{{ configuracao.certificado_titular or '' }}"></div><div class="fiscal-field"><label for="fiscal_certificado_cnpj">CNPJ</label><input id="fiscal_certificado_cnpj" name="fiscal_certificado_cnpj" type="text" value="{{ configuracao.certificado_cnpj or '' }}"></div><div class="fiscal-field"><label for="fiscal_certificado_validade">Validade</label><input id="fiscal_certificado_validade" name="fiscal_certificado_validade" type="date" value="{{ configuracao.certificado_validade or '' }}"></div></div><div class="fiscal-actions" style="margin-top:16px;justify-content:flex-end"><button class="gf-action-confirm fiscal-button" type="submit">Salvar dados</button></div></form>{% else %}<div class="fiscal-alert info">Somente administradores podem alterar os dados do certificado.</div>{% endif %}</section><aside>
                 <section class="fiscal-panel">
                     <h3>Certificado A1 protegido</h3>
                     <p>O A1 deste piloto será configurado apenas nas variáveis privadas do Railway. Não envie o arquivo .pfx/.p12 nem a senha por esta página ou pelo chat.</p>
@@ -162,7 +162,7 @@ Motivo: Exibir os formulários RTC e os resultados no laboratório NFS-e.
             </aside></div>
 
         {% elif secao_fiscal == 'integracoes' %}
-            <div class="fiscal-grid"><section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>Provedor fiscal</h3><p>Defina o ambiente e identifique o provedor que fará a comunicação com SEFAZ e prefeituras.</p></div></div>{% if usuario_eh_admin_empresa %}<form action="/fiscal/configuracoes" method="post"><input type="hidden" name="fiscal_retorno" value="integracoes"><div class="fiscal-form-grid"><div class="fiscal-field full"><label for="fiscal_provedor">Provedor</label><input id="fiscal_provedor" name="fiscal_provedor" type="text" value="{{ configuracao.provedor or 'nao_configurado' }}" placeholder="Ainda não definido"></div><div class="fiscal-field"><label for="fiscal_ambiente">Ambiente</label><select id="fiscal_ambiente" name="fiscal_ambiente"><option value="homologacao" {% if configuracao.ambiente != 'producao' %}selected{% endif %}>Homologação</option><option value="producao" {% if configuracao.ambiente == 'producao' %}selected{% endif %}>Produção</option></select></div></div><div class="fiscal-actions" style="margin-top:16px;justify-content:flex-end"><button class="fiscal-button" type="submit">Salvar integração</button></div></form>{% endif %}</section><aside><section class="fiscal-panel"><h3>Estado da integração</h3><div class="fiscal-config-summary"><div class="fiscal-config-item"><span>Provedor</span><strong>{{ configuracao.provedor or 'Não configurado' }}</strong></div><div class="fiscal-config-item"><span>Ambiente</span><strong>{{ 'Produção' if configuracao.ambiente == 'producao' else 'Homologação' }}</strong></div></div></section></aside></div>
+            <div class="fiscal-grid"><section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>Provedor fiscal</h3><p>Defina o ambiente e identifique o provedor que fará a comunicação com SEFAZ e prefeituras.</p></div></div>{% if usuario_eh_admin_empresa %}<form action="/fiscal/configuracoes" method="post"><input type="hidden" name="fiscal_retorno" value="integracoes"><div class="fiscal-form-grid"><div class="fiscal-field full"><label for="fiscal_provedor">Provedor</label><input id="fiscal_provedor" name="fiscal_provedor" type="text" value="{{ configuracao.provedor or 'nao_configurado' }}" placeholder="Ainda não definido"></div><div class="fiscal-field"><label for="fiscal_ambiente">Ambiente</label><select id="fiscal_ambiente" name="fiscal_ambiente"><option value="homologacao" {% if configuracao.ambiente != 'producao' %}selected{% endif %}>Homologação</option><option value="producao" {% if configuracao.ambiente == 'producao' %}selected{% endif %}>Produção</option></select></div></div><div class="fiscal-actions" style="margin-top:16px;justify-content:flex-end"><button class="gf-action-confirm fiscal-button" type="submit">Salvar integração</button></div></form>{% endif %}</section><aside><section class="fiscal-panel"><h3>Estado da integração</h3><div class="fiscal-config-summary"><div class="fiscal-config-item"><span>Provedor</span><strong>{{ configuracao.provedor or 'Não configurado' }}</strong></div><div class="fiscal-config-item"><span>Ambiente</span><strong>{{ 'Produção' if configuracao.ambiente == 'producao' else 'Homologação' }}</strong></div></div></section></aside></div>
 
         {% elif secao_fiscal == 'configuracoes' %}
             <section class="fiscal-panel">
@@ -237,7 +237,7 @@ Motivo: Exibir os formulários RTC e os resultados no laboratório NFS-e.
                         </div>
                     </div>
                     <div class="fiscal-actions" style="margin-top:16px;justify-content:flex-end">
-                        <button class="fiscal-button" type="submit">Salvar configurações</button>
+                        <button class="gf-action-confirm fiscal-button" type="submit">Salvar configurações</button>
                     </div>
                 </form>
                 {% else %}
@@ -249,14 +249,14 @@ Motivo: Exibir os formulários RTC e os resultados no laboratório NFS-e.
                     <div><h3>Certificado e integração</h3><p>As próximas etapas permitirão transmitir notas ao governo.</p></div>
                 </div>
                 <div class="fiscal-actions">
-                    <a class="fiscal-button-secondary" href="/fiscal/certificado-digital">Dados do certificado A1</a>
-                    <a class="fiscal-button-secondary" href="/fiscal/integracoes">Ambiente fiscal</a>
+                    <a class="gf-action-secondary fiscal-button-secondary" href="/fiscal/certificado-digital">Dados do certificado A1</a>
+                    <a class="gf-action-secondary fiscal-button-secondary" href="/fiscal/integracoes">Ambiente fiscal</a>
                 </div>
                 <div class="fiscal-alert info" style="margin-top:16px;margin-bottom:0">O GestFlow salva apenas os dados informativos do certificado, sem receber arquivos .pfx/.p12 ou senhas. Nenhuma nota é transmitida nesta etapa.</div>
             </section>
 
         {% else %}
-            <section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>{{ secao_info.titulo }}</h3><p>{{ secao_info.subtitulo }}</p></div><span class="fiscal-badge">Estrutura preparada</span></div><div class="fiscal-placeholder-list"><div class="fiscal-placeholder-row"><div><strong>Nenhum cadastro criado</strong><span>Esta área já está separada para receber os parâmetros fiscais sem misturar com a emissão.</span></div><button class="fiscal-button-secondary" type="button" disabled>Novo cadastro</button></div></div><div class="fiscal-alert info" style="margin-top:16px;margin-bottom:0">Nesta etapa estamos organizando o módulo. As regras de cadastro e validação fiscal serão implementadas junto da integração com o provedor.</div></section>
+            <section class="fiscal-panel"><div class="fiscal-panel-header"><div><h3>{{ secao_info.titulo }}</h3><p>{{ secao_info.subtitulo }}</p></div><span class="fiscal-badge">Estrutura preparada</span></div><div class="fiscal-placeholder-list"><div class="fiscal-placeholder-row"><div><strong>Nenhum cadastro criado</strong><span>Esta área já está separada para receber os parâmetros fiscais sem misturar com a emissão.</span></div><button class="gf-action-start fiscal-button-secondary" type="button" disabled>Novo cadastro</button></div></div><div class="fiscal-alert info" style="margin-top:16px;margin-bottom:0">Nesta etapa estamos organizando o módulo. As regras de cadastro e validação fiscal serão implementadas junto da integração com o provedor.</div></section>
         {% endif %}
     </main>
 

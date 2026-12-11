@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\gestao_atividade_detalhe.html
-Último recode: 2026-08-21 06:43 (America/Bahia)
-Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, preservando o conteúdo funcional validado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -27,7 +27,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
             <h2>{{ atividade.titulo }}</h2>
             <p>{{ atividade.descricao or 'Sem descrição.' }}</p>
         </div>
-        <a class="btn-light" href="/gestao-atividades/todas">Voltar</a>
+        <a class="gf-action-secondary btn-light" href="/gestao-atividades/todas">Voltar</a>
     </div>
 
     <nav class="activity-detail-tabs">
@@ -65,21 +65,21 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     </select>
                 </label>
                 <label>Progresso<input name="progresso" type="number" min="0" max="100" value="{{ atividade.progresso }}" class="form-control"></label>
-                <button class="btn-primary-green">Atualizar</button>
+                <button class="gf-action-secondary btn-primary-green">Atualizar</button>
             </form>
             {% else %}
             <p class="field-hint">O progresso e o status são calculados automaticamente pelas etapas.</p>
             {% endif %}
 
             <div class="activity-actions">
-                <form method="post" action="/gestao-atividades/{{ atividade.id }}/reenviar-email"><button class="btn-light">Reenviar e-mail</button></form>
-                <form method="post" action="/gestao-atividades/{{ atividade.id }}/excluir" onsubmit="return confirm('Excluir esta atividade e todas as etapas?')"><button class="btn-danger">Excluir</button></form>
+                <form method="post" action="/gestao-atividades/{{ atividade.id }}/reenviar-email"><button class="gf-action-secondary btn-light">Reenviar e-mail</button></form>
+                <form method="post" action="/gestao-atividades/{{ atividade.id }}/excluir" onsubmit="return confirm('Excluir esta atividade e todas as etapas?')"><button class="gf-action-danger btn-danger">Excluir</button></form>
             </div>
         </section>
         <section class="panel">
             <h3>Resumo das etapas</h3>
             <div class="activity-stage-summary"><strong>{{ etapas|selectattr('status','equalto','concluida')|list|length }} de {{ etapas|length }}</strong><span>etapas concluídas</span></div>
-            <a class="btn-primary-green" href="?aba=etapas">Gerenciar etapas</a>
+            <a class="gf-action-secondary btn-primary-green" href="?aba=etapas">Gerenciar etapas</a>
         </section>
     </div>
     {% endif %}
@@ -119,12 +119,12 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                                     <label>Progresso<input type="number" name="progresso" min="0" max="100" value="{{ etapa.progresso }}" {% if etapa.bloqueada %}disabled{% endif %}></label>
                                     <label class="full">Observações<textarea name="observacoes">{{ etapa.observacoes or '' }}</textarea></label>
                                 </div>
-                                <button class="btn-primary-green">Salvar alterações</button>
+                                <button class="gf-action-confirm btn-primary-green">Salvar alterações</button>
                             </form>
                         </details>
 
                         <div class="activity-stage-actions">
-                            {% if etapa.status != 'concluida' %}<form method="post" action="/gestao-atividades/{{ atividade.id }}/etapas/{{ etapa.id }}/concluir"><button class="btn-primary-green" {% if etapa.bloqueada %}disabled{% endif %}>Concluir</button></form>{% endif %}
+                            {% if etapa.status != 'concluida' %}<form method="post" action="/gestao-atividades/{{ atividade.id }}/etapas/{{ etapa.id }}/concluir"><button class="gf-action-confirm btn-primary-green" {% if etapa.bloqueada %}disabled{% endif %}>Concluir</button></form>{% endif %}
                             <form method="post" action="/gestao-atividades/{{ atividade.id }}/etapas/{{ etapa.id }}/excluir" onsubmit="return confirm('Excluir esta etapa?')"><button class="activity-stage-delete">Excluir etapa</button></form>
                         </div>
                     </div>
@@ -143,7 +143,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                 <label>Prioridade<select name="prioridade"><option value="baixa">Baixa</option><option value="normal" selected>Normal</option><option value="alta">Alta</option><option value="urgente">Urgente</option></select></label>
                 <label>Depende da etapa<select name="depende_etapa_id"><option value="">Sem dependência</option>{% for e in etapas %}<option value="{{ e.id }}">{{ e.ordem }}. {{ e.titulo }}</option>{% endfor %}</select></label>
                 <label>Observações<textarea name="observacoes"></textarea></label>
-                <button class="btn-primary-green">Adicionar etapa</button>
+                <button class="gf-action-secondary btn-primary-green">Adicionar etapa</button>
             </form>
         </aside>
     </div>

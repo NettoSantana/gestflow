@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\financeiro.html
-Último recode: 2026-08-22 00:35 (America/Bahia)
-Motivo: Vincular explicitamente a tabela principal ao componente padronizado de Busca avançada, Colunas e Mais ações no mesmo padrão de Orçamentos.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -560,14 +560,14 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
             <div class="financeiro-action-buttons">
                 <a
                     href="/financeiro/titulos/{{ titulo.id }}"
-                    class="financeiro-icon-button view"
+                    class="gf-action-secondary financeiro-icon-button view"
                     title="Ver título"
                     aria-label="Ver título"
                 >🔍</a>
 
                 <a
                     href="/whatsapp/pdf/financeiro/{{ titulo.id }}"
-                    class="financeiro-icon-button"
+                    class="gf-action-secondary financeiro-icon-button"
                     style="background:#128c7e;color:#fff;text-decoration:none;"
                     title="Enviar PDF pelo WhatsApp"
                     aria-label="Enviar PDF pelo WhatsApp"
@@ -576,7 +576,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 {% if titulo.pode_editar %}
                     <a
                         href="/financeiro/titulos/{{ titulo.id }}/editar"
-                        class="financeiro-icon-button edit"
+                        class="gf-action-secondary financeiro-icon-button edit"
                         title="Editar título"
                         aria-label="Editar título"
                     >✎</a>
@@ -585,7 +585,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 {% if titulo.venda_id %}
                     <a
                         href="/vendas/{{ titulo.venda_id }}"
-                        class="financeiro-icon-button sale"
+                        class="gf-action-start financeiro-icon-button sale"
                         title="Abrir venda de origem"
                         aria-label="Abrir venda de origem"
                     >↗</a>
@@ -594,7 +594,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 {% if titulo.status_exibicao in ['aberto', 'vencido'] %}
                     <form action="/financeiro/titulos/{{ titulo.id }}/baixar" method="post">
                         <button
-                            class="financeiro-icon-button baixar"
+                            class="gf-action-confirm financeiro-icon-button baixar"
                             type="submit"
                             title="Baixar título"
                             aria-label="Baixar título"
@@ -603,7 +603,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     </form>
                     <form action="/financeiro/titulos/{{ titulo.id }}/cancelar" method="post">
                         <button
-                            class="financeiro-icon-button cancelar"
+                            class="gf-action-danger financeiro-icon-button cancelar"
                             type="submit"
                             title="Cancelar título"
                             aria-label="Cancelar título"
@@ -615,7 +615,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 {% if titulo.pode_excluir %}
                     <form action="/financeiro/titulos/{{ titulo.id }}/excluir" method="post">
                         <button
-                            class="financeiro-icon-button delete"
+                            class="gf-action-danger financeiro-icon-button delete"
                             type="submit"
                             title="Excluir título manual"
                             aria-label="Excluir título manual"
@@ -780,7 +780,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     </div>
 
                     <div class="financeiro-actions">
-                        <button class="btn-primary-green" type="submit">Salvar título</button>
+                        <button class="gf-action-confirm btn-primary-green" type="submit">Salvar título</button>
                     </div>
                 </form>
             </section>
@@ -795,7 +795,7 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                     </select>
                     <input type="hidden" name="ordenar" value="{{ ordenar }}">
                     <input type="hidden" name="direcao" value="{{ direcao }}">
-                    <button type="submit" class="btn-dark">Buscar</button>
+                    <button type="submit" class="gf-action-secondary btn-dark">Buscar</button>
                     {% if busca %}<a href="{{ '/financeiro/pagar' if aba == 'pagar' else '/financeiro/receber' }}" class="clear-search-link">Limpar</a>{% endif %}
                 </form>
             </div>
@@ -930,8 +930,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 <div id="quick-cliente-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
                 </div>
             </div>
         </div>
@@ -987,8 +987,8 @@ Motivo: Vincular explicitamente a tabela principal ao componente padronizado de 
                 <div id="quick-fornecedor-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalFornecedorRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarFornecedorRapidoGeral()">Salvar fornecedor</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalFornecedorRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarFornecedorRapidoGeral()">Salvar fornecedor</button>
                 </div>
             </div>
         </div>

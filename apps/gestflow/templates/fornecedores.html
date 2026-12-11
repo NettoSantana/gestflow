@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\fornecedores.html
-Último recode: 2026-11-14 06:47:08 (America/Bahia)
-Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -250,7 +250,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                     <p class="page-subtitle">Controle os dados dos fornecedores, documentos, contatos, categorias e status de cadastro do GESTFLOW.</p>
                 </div>
 
-                <a href="#form-novo-fornecedor" class="btn-primary-green">+ Novo Fornecedor</a>
+                <a href="#form-novo-fornecedor" class="gf-action-start btn-primary-green">+ Novo Fornecedor</a>
             </div>
         </section>
 
@@ -353,8 +353,8 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                 </div>
 
                 <div class="form-actions">
-                    <button type="reset" class="btn-light">Cancelar</button>
-                    <button type="submit" class="btn-primary-green">Salvar Fornecedor</button>
+                    <button type="reset" class="gf-action-secondary btn-light">Cancelar</button>
+                    <button type="submit" class="gf-action-confirm btn-primary-green">Salvar Fornecedor</button>
                 </div>
             </form>
         </section>
@@ -369,7 +369,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
 
                 <div class="client-toolbar">
                     <div class="more-actions-wrap">
-                        <button type="button" class="btn-light" onclick="alternarMenuFornecedores()">⚙ Mais ações</button>
+                        <button type="button" class="gf-action-secondary btn-light" onclick="alternarMenuFornecedores()">⚙ Mais ações</button>
                         <div id="fornecedores-more-actions" class="more-actions-menu">
                             <button type="button" onclick="abrirImportacaoFornecedores()">⬆ Importar de uma planilha</button>
                             <a href="/fornecedores/modelo">⬇ Baixar modelo</a>
@@ -396,7 +396,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                         <option value="100" {% if por_pagina == 100 %}selected{% endif %}>100 por página</option>
                     </select>
 
-                    <button type="submit" class="btn-dark">Buscar</button>
+                    <button type="submit" class="gf-action-secondary btn-dark">Buscar</button>
 
                     {% if busca %}
                         <a href="{{ url_for('fornecedores', por_pagina=por_pagina, ordenar=ordenar, direcao=direcao) }}" class="clear-search-link">Limpar</a>
@@ -470,10 +470,10 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                                     </td>
                                     <td>
                                         <div class="action-buttons">
-                                            <a href="/fornecedores/{{ fornecedor.id }}" title="Ver fornecedor" aria-label="Ver fornecedor" class="action-button view">🔍</a>
-                                            <a href="/fornecedores/{{ fornecedor.id }}/editar" title="Editar fornecedor" aria-label="Editar fornecedor" class="action-button edit">✎</a>
+                                            <a href="/fornecedores/{{ fornecedor.id }}" title="Ver fornecedor" aria-label="Ver fornecedor" class="gf-action-secondary action-button view">🔍</a>
+                                            <a href="/fornecedores/{{ fornecedor.id }}/editar" title="Editar fornecedor" aria-label="Editar fornecedor" class="gf-action-secondary action-button edit">✎</a>
                                             <form action="/fornecedores/{{ fornecedor.id }}/excluir" method="post" onsubmit="return confirm('Tem certeza que deseja excluir este fornecedor?');" class="action-form">
-                                                <button type="submit" title="Excluir fornecedor" aria-label="Excluir fornecedor" class="action-button delete">×</button>
+                                                <button type="submit" title="Excluir fornecedor" aria-label="Excluir fornecedor" class="gf-action-danger action-button delete">×</button>
                                             </form>
                                         </div>
                                     </td>

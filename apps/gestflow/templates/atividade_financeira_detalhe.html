@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\atividade_financeira_detalhe.html
-Último recode: 2026-08-28 12:57 (America/Bahia)
-Motivo: Exibir o Projeto com status operacional calculado pelas OS, progresso da execução, Ordens de Serviço vinculadas e resumo financeiro.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 <!doctype html>
 <html lang="pt-BR">
@@ -30,8 +30,8 @@ Motivo: Exibir o Projeto com status operacional calculado pelas OS, progresso da
                     <p>{{ projeto.cliente if projeto else atividade.cliente or 'Sem cliente' }} · {{ atividade.centro_custo_nome or 'Sem centro de custo' }}</p>
                 </div>
                 <div class="projeto-detalhe-acoes">
-                    {% if projeto %}<a class="btn-light" href="/orcamentos/{{ projeto.orcamento_id }}">Ver orçamento</a>{% endif %}
-                    <a class="btn-dark" href="/financeiro/atividades">Voltar aos projetos</a>
+                    {% if projeto %}<a class="gf-action-secondary btn-light" href="/orcamentos/{{ projeto.orcamento_id }}">Ver orçamento</a>{% endif %}
+                    <a class="gf-action-secondary btn-dark" href="/financeiro/atividades">Voltar aos projetos</a>
                 </div>
             </div>
 

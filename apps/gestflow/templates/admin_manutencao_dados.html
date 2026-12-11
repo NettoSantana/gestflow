@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\admin_manutencao_dados.html
-Último recode: 2026-08-25 11:05 (America/Bahia)
-Motivo: Padronizar a busca administrativa de empresa com o mesmo campo único pesquisável do GestFlow.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -54,7 +54,7 @@ Motivo: Padronizar a busca administrativa de empresa com o mesmo campo único pe
                             </option>
                         {% endfor %}
                     </select>
-                    <button class="btn-select" type="submit">Selecionar</button>
+                    <button class="gf-action-start btn-select" type="submit">Selecionar</button>
                 </div>
             </form>
 
@@ -97,7 +97,7 @@ Motivo: Padronizar a busca administrativa de empresa com o mesmo campo único pe
                     {% endif %}
                     <label for="confirmacao_transacoes">Depois digite <strong>{{ frase_transacoes }}</strong></label>
                     <input id="confirmacao_transacoes" name="confirmacao" autocomplete="off" required>
-                    <button class="reset-button transactions-button" type="submit" {% if not empresa_selecionada %}disabled{% endif %}>
+                    <button class="gf-action-danger reset-button transactions-button" type="submit" {% if not empresa_selecionada %}disabled{% endif %}>
                         Criar backup e resetar transações
                     </button>
                 </form>
@@ -125,7 +125,7 @@ Motivo: Padronizar a busca administrativa de empresa com o mesmo campo único pe
                     <input id="nome_empresa_confirmacao" name="nome_empresa_confirmacao" autocomplete="off" required placeholder="{{ empresa_selecionada.get('nome_fantasia') if empresa_selecionada else '' }}">
                     <label for="confirmacao_geral">Depois digite <strong>{{ frase_geral }}</strong></label>
                     <input id="confirmacao_geral" name="confirmacao" autocomplete="off" required>
-                    <button class="reset-button general-button" type="submit" {% if not empresa_selecionada %}disabled{% endif %}>
+                    <button class="gf-action-danger reset-button general-button" type="submit" {% if not empresa_selecionada %}disabled{% endif %}>
                         Criar backup e executar reset geral
                     </button>
                 </form>

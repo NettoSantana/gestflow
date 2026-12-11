@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\configuracoes_orcamentos.html
-Último recode: 2026-11-14 06:47:08 (America/Bahia)
-Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -449,7 +449,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                     <h3 class="page-title">Regras dos Orçamentos</h3>
                     <p class="page-subtitle">Defina o fluxo comercial, aparência dos status, documentos, valores e conversões deste módulo.</p>
                 </div>
-                <a href="{{ url_for('orcamentos') }}" class="btn-light">Voltar aos Orçamentos</a>
+                <a href="{{ url_for('orcamentos') }}" class="gf-action-secondary btn-light">Voltar aos Orçamentos</a>
             </div>
         </section>
 
@@ -513,13 +513,13 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                                 <span>Finaliza e gera Venda</span>
                             </label>
 
-                            <button type="button" class="orc-status-delete" title="Excluir status" aria-label="Excluir {{ status.nome }}" data-status-delete>×</button>
+                            <button type="button" class="gf-action-danger orc-status-delete" title="Excluir status" aria-label="Excluir {{ status.nome }}" data-status-delete>×</button>
                         </div>
                     {% endfor %}
                 </div>
 
                 <div class="orc-status-toolbar">
-                    <button type="button" class="btn-primary-green" data-status-add>+ Adicionar status</button>
+                    <button type="button" class="gf-action-secondary btn-primary-green" data-status-add>+ Adicionar status</button>
                     <small>Se um status estiver sendo usado por orçamentos ainda não finalizados, o GestFlow bloqueará sua exclusão até que esses orçamentos sejam movidos para outro status. Orçamentos já finalizados preservam o histórico e a Venda vinculada.</small>
                 </div>
             </section>
@@ -700,7 +700,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                     <strong>Salvar regras dos Orçamentos</strong>
                     <small>Os status passam a ser usados no cadastro, filtros, Lista de Orçamentos e Revisão do Gerador.</small>
                 </div>
-                <button type="submit" class="btn-primary-green">Salvar Orçamentos</button>
+                <button type="submit" class="gf-action-confirm btn-primary-green">Salvar Orçamentos</button>
             </div>
         </form>
 
@@ -731,7 +731,7 @@ Motivo: Unir DEV e MAIN preservando as funções existentes dos dois sistemas.
                 <input type="radio" name="status_finalizador_visual" value="" data-status-final-radio>
                 <span>Finaliza e gera Venda</span>
             </label>
-            <button type="button" class="orc-status-delete" title="Excluir status" aria-label="Excluir status" data-status-delete>×</button>
+            <button type="button" class="gf-action-danger orc-status-delete" title="Excluir status" aria-label="Excluir status" data-status-delete>×</button>
         </div>
     </template>
 

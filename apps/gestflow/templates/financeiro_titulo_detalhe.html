@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\financeiro_titulo_detalhe.html
-Último recode: 2026-08-21 06:43 (America/Bahia)
-Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, preservando o conteúdo funcional validado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -57,28 +57,28 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                 </div>
 
                 <div class="financeiro-detail-actions">
-                    <a href="{{ '/financeiro/pagar' if titulo.tipo == 'pagar' else '/financeiro/receber' }}" class="btn-light">Voltar</a>
+                    <a href="{{ '/financeiro/pagar' if titulo.tipo == 'pagar' else '/financeiro/receber' }}" class="gf-action-secondary btn-light">Voltar</a>
 
                     {% if titulo.pode_editar %}
-                        <a href="/financeiro/titulos/{{ titulo.id }}/editar" class="btn-dark">Editar</a>
+                        <a href="/financeiro/titulos/{{ titulo.id }}/editar" class="gf-action-secondary btn-dark">Editar</a>
                     {% endif %}
 
                     {% if titulo.venda_id %}
-                        <a href="/vendas/{{ titulo.venda_id }}" class="btn-dark">Abrir venda</a>
+                        <a href="/vendas/{{ titulo.venda_id }}" class="gf-action-start btn-dark">Abrir venda</a>
                     {% endif %}
 
                     {% if titulo.status_exibicao in ['aberto', 'vencido'] %}
                         <form action="/financeiro/titulos/{{ titulo.id }}/baixar" method="post">
-                            <button type="submit" class="btn-primary-green" onclick="return confirm('Confirmar a baixa deste título?');">Baixar</button>
+                            <button type="submit" class="gf-action-confirm btn-primary-green" onclick="return confirm('Confirmar a baixa deste título?');">Baixar</button>
                         </form>
                         <form action="/financeiro/titulos/{{ titulo.id }}/cancelar" method="post">
-                            <button type="submit" class="financeiro-cancel-button" onclick="return confirm('Confirmar o cancelamento deste título?');">Cancelar</button>
+                            <button type="submit" class="gf-action-secondary financeiro-cancel-button" onclick="return confirm('Confirmar o cancelamento deste título?');">Cancelar</button>
                         </form>
                     {% endif %}
 
                     {% if titulo.pode_excluir %}
                         <form action="/financeiro/titulos/{{ titulo.id }}/excluir" method="post">
-                            <button type="submit" class="financeiro-danger-button" onclick="return confirm('Excluir definitivamente este título manual?');">Excluir</button>
+                            <button type="submit" class="gf-action-danger financeiro-danger-button" onclick="return confirm('Excluir definitivamente este título manual?');">Excluir</button>
                         </form>
                     {% endif %}
                 </div>

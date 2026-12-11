@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\atividades_financeiras.html
-Último recode: 2026-08-28 12:57 (America/Bahia)
-Motivo: Transformar Atividades / Projetos em central operacional independente do Orçamento, com status calculado pelas OS, progresso, busca e filtros.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 <!doctype html>
 <html lang="pt-BR">
@@ -57,14 +57,14 @@ Motivo: Transformar Atividades / Projetos em central operacional independente do
                     <select name="cliente"><option value="">Todos os clientes</option>{% for item in opcoes.clientes %}<option value="{{ item }}" {% if filtros.cliente == item %}selected{% endif %}>{{ item }}</option>{% endfor %}</select>
                     <select name="centro_custo"><option value="">Todos os centros de custo</option>{% for item in opcoes.centros_custo %}<option value="{{ item }}" {% if filtros.centro_custo == item %}selected{% endif %}>{{ item }}</option>{% endfor %}</select>
                     <select name="responsavel"><option value="">Todos os responsáveis</option>{% for item in opcoes.responsaveis %}<option value="{{ item }}" {% if filtros.responsavel == item %}selected{% endif %}>{{ item }}</option>{% endfor %}</select>
-                    <button type="submit" class="btn-dark">Buscar</button>
+                    <button type="submit" class="gf-action-secondary btn-dark">Buscar</button>
                 </div>
                 <div class="projetos-busca-linha">
                     <select name="status_os"><option value="">Qualquer status de OS</option>{% for item in opcoes.status_os %}<option value="{{ item.codigo }}" {% if filtros.status_os == item.codigo %}selected{% endif %}>OS · {{ item.nome }}</option>{% endfor %}</select>
                     <input type="date" name="data_inicio" value="{{ filtros.data_inicio }}" title="Projeto a partir de">
                     <input type="date" name="data_fim" value="{{ filtros.data_fim }}" title="Projeto até">
                     <div></div>
-                    <a class="btn-light" href="{{ url_for('atividades_financeiras', status=filtro_status) }}">Limpar filtros</a>
+                    <a class="gf-action-secondary btn-light" href="{{ url_for('atividades_financeiras', status=filtro_status) }}">Limpar filtros</a>
                 </div>
             </form>
 

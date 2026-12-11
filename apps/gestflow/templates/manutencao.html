@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\manutencao.html
-Último recode: 2026-09-08 03:49 (America/Bahia)
-Motivo: Criar a interface do módulo Manutenção V1 com dashboard, equipamentos, preventivas, preditivas, corretivas, OS e histórico.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -256,7 +256,7 @@ Motivo: Criar a interface do módulo Manutenção V1 com dashboard, equipamentos
                     <h3 class="page-title">Manutenção</h3>
                     <p class="page-subtitle">Planeje preventivas e preditivas, registre corretivas, acompanhe OS e preserve o histórico técnico dos equipamentos.</p>
                 </div>
-                <a href="/manutencao/corretivas" class="btn-primary-green">Abrir corretiva</a>
+                <a href="/manutencao/corretivas" class="gf-action-start btn-primary-green">Abrir corretiva</a>
             </div>
 
             <nav class="maintenance-tabs" aria-label="Áreas da manutenção">
@@ -387,7 +387,7 @@ Motivo: Criar a interface do módulo Manutenção V1 com dashboard, equipamentos
                     <h3>Equipamentos da manutenção</h3>
                     <p class="page-subtitle">O módulo utiliza o cadastro técnico já existente no GestFlow, evitando equipamentos duplicados.</p>
                 </div>
-                <a href="/equipamentos#novo-equipamento" class="btn-primary-green">Novo equipamento</a>
+                <a href="/equipamentos#novo-equipamento" class="gf-action-start btn-primary-green">Novo equipamento</a>
             </div>
             <div class="maintenance-type-note">Nesta primeira versão o equipamento é único no GestFlow. A vinculação automática de horas, ciclos, peças e paradas vindas do IndFlow ficará preparada para a próxima etapa.</div>
         </section>
@@ -505,7 +505,7 @@ Motivo: Criar a interface do módulo Manutenção V1 com dashboard, equipamentos
                 </div>
 
                 <div class="form-actions">
-                    <button type="submit" class="btn-primary-green">Programar {{ tipos_plano.get(tipo_plano, tipo_plano)|lower }}</button>
+                    <button type="submit" class="gf-action-confirm btn-primary-green">Programar {{ tipos_plano.get(tipo_plano, tipo_plano)|lower }}</button>
                 </div>
             </form>
         </section>
@@ -543,7 +543,7 @@ Motivo: Criar a interface do módulo Manutenção V1 com dashboard, equipamentos
                             <td>
                                 <div class="maintenance-actions">
                                     <form method="post" action="/manutencao/planos/{{ plano.id }}/gerar-os">
-                                        <button type="submit" class="maintenance-button primary">Gerar OS</button>
+                                        <button type="submit" class="gf-action-start maintenance-button primary">Gerar OS</button>
                                     </form>
                                     <form method="post" action="/manutencao/planos/{{ plano.id }}/status">
                                         <button type="submit" class="maintenance-button">{{ 'Pausar' if plano.status == 'ativo' else 'Ativar' }}</button>
@@ -620,7 +620,7 @@ Motivo: Criar a interface do módulo Manutenção V1 com dashboard, equipamentos
                 </div>
 
                 <div class="form-actions">
-                    <button type="submit" class="btn-primary-green">Abrir corretiva</button>
+                    <button type="submit" class="gf-action-start btn-primary-green">Abrir corretiva</button>
                 </div>
             </form>
         </section>
@@ -727,7 +727,7 @@ Motivo: Criar a interface do módulo Manutenção V1 com dashboard, equipamentos
                                     </div>
                                     <div>
                                         <input type="hidden" name="observacoes" value="{{ ordem.observacoes or '' }}">
-                                        <button type="submit" class="maintenance-button primary">Salvar</button>
+                                        <button type="submit" class="gf-action-confirm maintenance-button primary">Salvar</button>
                                     </div>
                                 </form>
                             </td>

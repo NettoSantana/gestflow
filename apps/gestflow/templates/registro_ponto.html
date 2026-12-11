@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\registro_ponto.html
-Último recode: 2026-08-21 06:43 (America/Bahia)
-Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, preservando o conteúdo funcional validado.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -142,7 +142,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     </div>
                     <input type="hidden" name="data_inicio" value="{{ data_inicio }}">
                     <input type="hidden" name="data_fim" value="{{ data_fim }}">
-                    <button class="btn-dark" type="submit">Exibir link</button>
+                    <button class="gf-action-secondary btn-dark" type="submit">Exibir link</button>
                 </form>
 
                 {% set ponto_link = namespace(funcionario=none) %}
@@ -167,7 +167,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                             <input class="ponto-link-input" id="link-ponto-funcionario" value="{{ request.url_root.rstrip('/') }}/ponto/{{ token_ponto }}" readonly onclick="this.select()">
                             <div class="ponto-link-actions">
                                 <a class="ponto-chip admin" href="{{ request.url_root.rstrip('/') }}/ponto/{{ token_ponto }}" target="_blank" rel="noopener">Abrir link</a>
-                                <button class="ponto-chip ponto-copy-btn" type="button" data-copy-target="link-ponto-funcionario">Copiar link</button>
+                                <button class="gf-action-secondary ponto-chip ponto-copy-btn" type="button" data-copy-target="link-ponto-funcionario">Copiar link</button>
                             </div>
                         {% else %}
                             <div class="ponto-link-vazio">Este funcionário ainda não possui token de ponto.</div>
@@ -201,8 +201,8 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     </div>
                     <div class="form-group"><label>De</label><input class="form-control" type="date" name="data_inicio" value="{{ data_inicio }}"></div>
                     <div class="form-group"><label>Até</label><input class="form-control" type="date" name="data_fim" value="{{ data_fim }}"></div>
-                    <button class="btn-dark" type="submit">Filtrar</button>
-                    <a class="btn-primary-green ponto-exportar" href="/registro-ponto/exportar?funcionario_id={{ funcionario_id }}&data_inicio={{ data_inicio }}&data_fim={{ data_fim }}">Exportar planilha</a>
+                    <button class="gf-action-secondary btn-dark" type="submit">Filtrar</button>
+                    <a class="gf-action-secondary btn-primary-green ponto-exportar" href="/registro-ponto/exportar?funcionario_id={{ funcionario_id }}&data_inicio={{ data_inicio }}&data_fim={{ data_fim }}">Exportar planilha</a>
                 </form>
 
                 <div class="table-shell ponto-table-desktop">
@@ -229,7 +229,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                                 <td>{{ item.total_trabalhado or '-' }}</td>
                                 <td><span class="ponto-pill status-{{ item.status }}">{{ item.status }}</span></td>
                                 <td>{{ item.ajustado_por or '-' }}</td>
-                                <td><div class="ponto-acoes"><button class="ponto-acao-btn" type="button" data-editar-ponto data-id="{{ item.id }}" data-funcionario="{{ item.funcionario_nome|e }}" data-data="{{ item.data_ponto }}" data-entrada="{{ item.entrada or '' }}" data-saida-intervalo="{{ item.saida_intervalo or '' }}" data-retorno-intervalo="{{ item.retorno_intervalo or '' }}" data-saida="{{ item.saida or '' }}">Editar</button><form method="post" action="/registro-ponto/{{ item.id }}/excluir" onsubmit="return confirm('Excluir somente esta marcação? Esta ação não poderá ser desfeita.');"><input type="hidden" name="funcionario_id" value="{{ funcionario_id }}"><input type="hidden" name="data_inicio" value="{{ data_inicio }}"><input type="hidden" name="data_fim" value="{{ data_fim }}"><button class="ponto-acao-btn excluir" type="submit">Excluir</button></form></div></td>
+                                <td><div class="ponto-acoes"><button class="gf-action-secondary ponto-acao-btn" type="button" data-editar-ponto data-id="{{ item.id }}" data-funcionario="{{ item.funcionario_nome|e }}" data-data="{{ item.data_ponto }}" data-entrada="{{ item.entrada or '' }}" data-saida-intervalo="{{ item.saida_intervalo or '' }}" data-retorno-intervalo="{{ item.retorno_intervalo or '' }}" data-saida="{{ item.saida or '' }}">Editar</button><form method="post" action="/registro-ponto/{{ item.id }}/excluir" onsubmit="return confirm('Excluir somente esta marcação? Esta ação não poderá ser desfeita.');"><input type="hidden" name="funcionario_id" value="{{ funcionario_id }}"><input type="hidden" name="data_inicio" value="{{ data_inicio }}"><input type="hidden" name="data_fim" value="{{ data_fim }}"><button class="gf-action-danger ponto-acao-btn excluir" type="submit">Excluir</button></form></div></td>
                             </tr>
                             <tr class="ponto-detalhe-row" id="gps-{{ item.id }}">
                                 <td colspan="11" class="ponto-detalhe-cell">
@@ -301,7 +301,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                                 <div><span>Ajuste</span><strong>{{ item.ajustado_por or '-' }}</strong></div>
                             </div>
 
-                            <div class="ponto-acoes" style="margin-top:10px;"><button class="ponto-acao-btn" type="button" data-editar-ponto data-id="{{ item.id }}" data-funcionario="{{ item.funcionario_nome|e }}" data-data="{{ item.data_ponto }}" data-entrada="{{ item.entrada or '' }}" data-saida-intervalo="{{ item.saida_intervalo or '' }}" data-retorno-intervalo="{{ item.retorno_intervalo or '' }}" data-saida="{{ item.saida or '' }}">Editar</button><form method="post" action="/registro-ponto/{{ item.id }}/excluir" onsubmit="return confirm('Excluir somente esta marcação? Esta ação não poderá ser desfeita.');"><input type="hidden" name="funcionario_id" value="{{ funcionario_id }}"><input type="hidden" name="data_inicio" value="{{ data_inicio }}"><input type="hidden" name="data_fim" value="{{ data_fim }}"><button class="ponto-acao-btn excluir" type="submit">Excluir</button></form></div>
+                            <div class="ponto-acoes" style="margin-top:10px;"><button class="gf-action-secondary ponto-acao-btn" type="button" data-editar-ponto data-id="{{ item.id }}" data-funcionario="{{ item.funcionario_nome|e }}" data-data="{{ item.data_ponto }}" data-entrada="{{ item.entrada or '' }}" data-saida-intervalo="{{ item.saida_intervalo or '' }}" data-retorno-intervalo="{{ item.retorno_intervalo or '' }}" data-saida="{{ item.saida or '' }}">Editar</button><form method="post" action="/registro-ponto/{{ item.id }}/excluir" onsubmit="return confirm('Excluir somente esta marcação? Esta ação não poderá ser desfeita.');"><input type="hidden" name="funcionario_id" value="{{ funcionario_id }}"><input type="hidden" name="data_inicio" value="{{ data_inicio }}"><input type="hidden" name="data_fim" value="{{ data_fim }}"><button class="gf-action-danger ponto-acao-btn excluir" type="submit">Excluir</button></form></div>
 
                             {% set tem_gps_mobile = (item.entrada_latitude and item.entrada_longitude) or (item.saida_intervalo_latitude and item.saida_intervalo_longitude) or (item.retorno_intervalo_latitude and item.retorno_intervalo_longitude) or (item.saida_latitude and item.saida_longitude) %}
                             <button class="ponto-localizacao-toggle {% if not tem_gps_mobile %}sem-gps{% endif %}" type="button" data-localizacao-target="gps-mobile-{{ item.id }}" style="margin-top:10px;">
@@ -394,7 +394,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
                     </div>
 
                     <div class="form-actions">
-                        <button class="btn-primary-green" type="submit">Salvar ajuste</button>
+                        <button class="gf-action-confirm btn-primary-green" type="submit">Salvar ajuste</button>
                     </div>
                 </form>
             </div>
@@ -402,7 +402,7 @@ Motivo: Migrar para a estrutura consolidada GESTFLOW + INDFLOW na branch DEV, pr
     </section>
 </main>
 
-<div class="ponto-modal" id="ponto-modal-editar" aria-hidden="true"><div class="ponto-modal-card"><div class="ponto-modal-head"><div><h3>Editar marcação</h3><p id="ponto-modal-resumo">Ajuste somente esta jornada. A justificativa será registrada.</p></div><button class="ponto-modal-fechar" type="button" data-fechar-modal aria-label="Fechar">×</button></div><form method="post" id="ponto-form-editar"><div class="ponto-modal-body"><input type="hidden" name="funcionario_id" value="{{ funcionario_id }}"><input type="hidden" name="data_inicio" value="{{ data_inicio }}"><input type="hidden" name="data_fim" value="{{ data_fim }}"><div class="ponto-modal-grid"><div class="form-group"><label>Entrada</label><input class="form-control" type="time" name="editar_entrada" id="editar-entrada"></div><div class="form-group"><label>Saída intervalo</label><input class="form-control" type="time" name="editar_saida_intervalo" id="editar-saida-intervalo"></div><div class="form-group"><label>Retorno intervalo</label><input class="form-control" type="time" name="editar_retorno_intervalo" id="editar-retorno-intervalo"></div><div class="form-group"><label>Saída</label><input class="form-control" type="time" name="editar_saida" id="editar-saida"></div></div><div class="form-group" style="margin-top:14px;"><label>Justificativa da edição</label><textarea class="form-control" name="editar_justificativa" required style="height:90px;padding-top:12px;" placeholder="Explique por que esta marcação está sendo alterada."></textarea></div><div class="form-actions"><button class="btn-primary-green" type="submit">Salvar alteração</button><button class="btn-dark" type="button" data-fechar-modal>Cancelar</button></div></div></form></div></div>
+<div class="ponto-modal" id="ponto-modal-editar" aria-hidden="true"><div class="ponto-modal-card"><div class="ponto-modal-head"><div><h3>Editar marcação</h3><p id="ponto-modal-resumo">Ajuste somente esta jornada. A justificativa será registrada.</p></div><button class="ponto-modal-fechar" type="button" data-fechar-modal aria-label="Fechar">×</button></div><form method="post" id="ponto-form-editar"><div class="ponto-modal-body"><input type="hidden" name="funcionario_id" value="{{ funcionario_id }}"><input type="hidden" name="data_inicio" value="{{ data_inicio }}"><input type="hidden" name="data_fim" value="{{ data_fim }}"><div class="ponto-modal-grid"><div class="form-group"><label>Entrada</label><input class="form-control" type="time" name="editar_entrada" id="editar-entrada"></div><div class="form-group"><label>Saída intervalo</label><input class="form-control" type="time" name="editar_saida_intervalo" id="editar-saida-intervalo"></div><div class="form-group"><label>Retorno intervalo</label><input class="form-control" type="time" name="editar_retorno_intervalo" id="editar-retorno-intervalo"></div><div class="form-group"><label>Saída</label><input class="form-control" type="time" name="editar_saida" id="editar-saida"></div></div><div class="form-group" style="margin-top:14px;"><label>Justificativa da edição</label><textarea class="form-control" name="editar_justificativa" required style="height:90px;padding-top:12px;" placeholder="Explique por que esta marcação está sendo alterada."></textarea></div><div class="form-actions"><button class="gf-action-confirm btn-primary-green" type="submit">Salvar alteração</button><button class="gf-action-secondary btn-dark" type="button" data-fechar-modal>Cancelar</button></div></div></form></div></div>
 
 <script>
 (function(){

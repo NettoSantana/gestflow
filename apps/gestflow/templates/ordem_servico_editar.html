@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\ordem_servico_editar.html
-Último recode: 2026-10-13 21:30:15 (America/Bahia)
-Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando validação e abas operacionais.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -1701,7 +1701,7 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                     <h3 class="page-title">Editar OS {{ os.numero or os.id }}</h3>
                     <p class="page-subtitle">Organize a execução, as evidências e o acompanhamento da ordem de serviço.</p>
                 </div>
-                <a href="/ordens-servico/{{ os.id }}" class="btn-dark">Cancelar edição</a>
+                <a href="/ordens-servico/{{ os.id }}" class="gf-action-secondary btn-dark">Cancelar edição</a>
             </div>
         </section>
 
@@ -1741,7 +1741,7 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                 </div>
 
                 <div class="os-operational-top-actions">
-                    <a href="/ordens-servico/{{ os.id }}" class="btn-light">Voltar para OS</a>
+                    <a href="/ordens-servico/{{ os.id }}" class="gf-action-secondary btn-light">Voltar para OS</a>
                 </div>
             </section>
 
@@ -1844,7 +1844,7 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                         <h3 data-os-equipamentos-title>Serviço em campo</h3>
                         <p class="page-subtitle">Organize os itens, áreas ou frentes atendidas nesta OS e registre o que precisa ser executado em cada local.</p>
                     </div>
-                    <button type="button" class="btn-primary-green" onclick="adicionarEquipamento()">+ Adicionar item / local</button>
+                    <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarEquipamento()">+ Adicionar item / local</button>
                 </div>
                 <div class="os-section-body">
                     <div id="equipamentos-container" class="os-equipamentos-container">
@@ -1857,7 +1857,7 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                                         <small>Identificação e informações necessárias para executar o serviço.</small>
                                     </div>
                                     {% if not loop.first %}
-                                        <button type="button" class="action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button>
+                                        <button type="button" class="gf-action-danger action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button>
                                     {% endif %}
                                 </div>
 
@@ -1892,7 +1892,7 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                                                 <td><input name="os_serie" type="text" value="{{ equipamento.serie or '' }}" class="form-control"></td>
                                                 <td class="os-equipamento-remover-cell">
                                                     {% if not loop.first %}
-                                                        <button type="button" class="action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button>
+                                                        <button type="button" class="gf-action-danger action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button>
                                                     {% endif %}
                                                 </td>
                                             </tr>
@@ -1916,7 +1916,7 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                                                 <span>Fotos / evidências</span>
                                                 <p class="os-photo-helper">Registre fotos do item ou local atendido. Adicione apenas quando necessário.</p>
                                             </div>
-                                            <button type="button" class="btn-primary-green" onclick="adicionarFotoEquipamento(this)">+ Adicionar foto</button>
+                                            <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarFotoEquipamento(this)">+ Adicionar foto</button>
                                         </div>
                                         <div class="os-photo-card-list" data-fotos-lista>
                                             {% for foto in fotos_do_equipamento %}
@@ -1956,11 +1956,11 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                             </div>
                         {% endfor %}
                     </div>
-                    <div class="os-actions-line"><button type="button" class="btn-primary-green" onclick="adicionarEquipamento()">+ Adicionar item / local</button></div>
+                    <div class="os-actions-line"><button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarEquipamento()">+ Adicionar item / local</button></div>
                 </div>
             </section>
-            <section class="panel page-section os-form-section os-panel-orcamento" data-os-tab-panel="edicao"><div class="panel-header page-header os-section-title"><div><h3>Produtos</h3><p class="page-subtitle">Adicione produtos à OS. Use o botão para inserir novas linhas.</p></div></div><div class="os-section-body"><div class="table-shell"><table class="client-table"><thead><tr><th>Produto</th><th>Detalhes</th><th>Quant.</th><th>Valor</th><th>Desconto</th><th>Subtotal</th><th>Ação</th></tr></thead><tbody id="produto-tbody"></tbody></table></div><div class="os-actions-line"><button type="button" class="btn-primary-green" onclick="adicionarItem('produto')">+ Adicionar produto</button></div></div></section>
-            <section class="panel page-section os-form-section os-panel-orcamento" data-os-tab-panel="edicao"><div class="panel-header page-header os-section-title"><div><h3>Serviços</h3><p class="page-subtitle">Adicione serviços à OS. Use o botão para inserir novas linhas.</p></div></div><div class="os-section-body"><div class="table-shell"><table class="client-table"><thead><tr><th>Serviço</th><th>Detalhes</th><th>Quant.</th><th>Valor</th><th>Desconto</th><th>Subtotal</th><th>Ação</th></tr></thead><tbody id="servico-tbody"></tbody></table></div><div class="os-actions-line"><button type="button" class="btn-primary-green" onclick="adicionarItem('servico')">+ Adicionar serviço</button></div></div></section>
+            <section class="panel page-section os-form-section os-panel-orcamento" data-os-tab-panel="edicao"><div class="panel-header page-header os-section-title"><div><h3>Produtos</h3><p class="page-subtitle">Adicione produtos à OS. Use o botão para inserir novas linhas.</p></div></div><div class="os-section-body"><div class="table-shell"><table class="client-table"><thead><tr><th>Produto</th><th>Detalhes</th><th>Quant.</th><th>Valor</th><th>Desconto</th><th>Subtotal</th><th>Ação</th></tr></thead><tbody id="produto-tbody"></tbody></table></div><div class="os-actions-line"><button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarItem('produto')">+ Adicionar produto</button></div></div></section>
+            <section class="panel page-section os-form-section os-panel-orcamento" data-os-tab-panel="edicao"><div class="panel-header page-header os-section-title"><div><h3>Serviços</h3><p class="page-subtitle">Adicione serviços à OS. Use o botão para inserir novas linhas.</p></div></div><div class="os-section-body"><div class="table-shell"><table class="client-table"><thead><tr><th>Serviço</th><th>Detalhes</th><th>Quant.</th><th>Valor</th><th>Desconto</th><th>Subtotal</th><th>Ação</th></tr></thead><tbody id="servico-tbody"></tbody></table></div><div class="os-actions-line"><button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarItem('servico')">+ Adicionar serviço</button></div></div></section>
 
             <section class="panel page-section os-form-section os-panel-orcamento" data-os-tab-panel="edicao">
                 <div class="panel-header page-header os-section-title"><div><h3>Endereço de entrega</h3><p class="page-subtitle">Opcional para retirada ou entrega de equipamento.</p></div></div>
@@ -2033,7 +2033,7 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                                     <h5>Quem trabalhou neste dia?</h5>
                                     <p>Selecione as pessoas envolvidas. As horas são opcionais.</p>
                                 </div>
-                                <button type="button" class="btn-primary-green os-day-add-person" data-registro-equipe-adicionar>+ Adicionar pessoa</button>
+                                <button type="button" class="gf-action-secondary btn-primary-green os-day-add-person" data-registro-equipe-adicionar>+ Adicionar pessoa</button>
                             </div>
 
                             <div class="os-day-team-list" data-registro-equipe-lista>
@@ -2132,8 +2132,8 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                 </div>
             </section>
             <div class="form-actions os-single-save-actions" data-os-tab-panel="edicao resumo execucao evidencias">
-                <a href="/ordens-servico/{{ os.id }}" class="btn-light">Cancelar</a>
-                <button type="submit" class="btn-primary-green">Salvar alterações</button>
+                <a href="/ordens-servico/{{ os.id }}" class="gf-action-secondary btn-light">Cancelar</a>
+                <button type="submit" class="gf-action-confirm btn-primary-green">Salvar alterações</button>
             </div>
         </form>
 
@@ -2398,8 +2398,8 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                 <div id="quick-cliente-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
                 </div>
             </div>
         </div>
@@ -2439,8 +2439,8 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                 <div id="quick-responsavel-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalResponsavelRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarResponsavelRapidoGeral()">Salvar responsável</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalResponsavelRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarResponsavelRapidoGeral()">Salvar responsável</button>
                 </div>
             </div>
         </div>
@@ -2481,7 +2481,7 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                     <td><input name="item_valor_unitario" type="text" value="${dados.valor_unitario || ""}" placeholder="0,00" class="form-control item-valor"></td>
                     <td><input name="item_desconto" type="text" value="${dados.desconto || ""}" placeholder="0,00" class="form-control item-desconto"></td>
                     <td><input name="item_subtotal" type="text" value="${dados.subtotal || ""}" placeholder="0,00" class="form-control item-subtotal" readonly></td>
-                    <td><button type="button" class="action-button delete" title="Remover ${tipoLabel}" aria-label="Remover ${tipoLabel}" onclick="removerLinha(this)">×</button></td>
+                    <td><button type="button" class="gf-action-danger action-button delete" title="Remover ${tipoLabel}" aria-label="Remover ${tipoLabel}" onclick="removerLinha(this)">×</button></td>
                 `;
                 const selectDescricao = linha.querySelector(".item-descricao");
                 const inputValor = linha.querySelector(".item-valor");
@@ -2566,8 +2566,8 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                 <div id="quick-equipamento-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalEquipamentoRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarEquipamentoRapidoGeral()">Salvar equipamento</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalEquipamentoRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarEquipamentoRapidoGeral()">Salvar equipamento</button>
                 </div>
             </div>
         </div>
@@ -2807,8 +2807,8 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                 <div id="quick-item-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalItemRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarItemRapidoGeral()">Salvar item</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalItemRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarItemRapidoGeral()">Salvar item</button>
                 </div>
             </div>
         </div>
@@ -3135,7 +3135,7 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                             <span>${rotulo}</span>
                             <small>Identificação e informações necessárias para executar o serviço.</small>
                         </div>
-                        <button type="button" class="action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button>
+                        <button type="button" class="gf-action-danger action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button>
                     </div>
                     <div class="table-shell os-equipamentos-table-shell">
                         <table class="client-table os-equipamentos-table">
@@ -3157,7 +3157,7 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                                     <td><input name="os_marca" type="text" class="form-control"></td>
                                     <td><input name="os_modelo" type="text" class="form-control"></td>
                                     <td><input name="os_serie" type="text" class="form-control"></td>
-                                    <td class="os-equipamento-remover-cell"><button type="button" class="action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button></td>
+                                    <td class="os-equipamento-remover-cell"><button type="button" class="gf-action-danger action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button></td>
                                 </tr>
                             </tbody>
                         </table>
@@ -3178,7 +3178,7 @@ Motivo: Abrir Editar dados com o formulário completo da mesma OS, preservando v
                                     <span>Fotos / evidências</span>
                                     <p class="os-photo-helper">Registre fotos do item ou local atendido. Adicione apenas quando necessário.</p>
                                 </div>
-                                <button type="button" class="btn-primary-green" onclick="adicionarFotoEquipamento(this)">+ Adicionar foto</button>
+                                <button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarFotoEquipamento(this)">+ Adicionar foto</button>
                             </div>
                             <div class="os-photo-card-list" data-fotos-lista></div>
                         </div>

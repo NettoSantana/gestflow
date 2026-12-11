@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\ordens_servico.html
-Último recode: 2026-08-28 12:04 (America/Bahia)
-Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura estorna as integrações finais configuradas.
+Último recode: 2026-12-11 10:40:32 (America/Bahia)
+Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
 #}
 
 <!DOCTYPE html>
@@ -1333,12 +1333,12 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                                             </tbody>
                                         </table>
                                     </div>
-                                    <div class="os-actions-line"><button type="button" class="btn-dark" onclick="adicionarLinhaFotoEquipamento(this)">+ Adicionar foto</button></div>
+                                    <div class="os-actions-line"><button type="button" class="gf-action-secondary btn-dark" onclick="adicionarLinhaFotoEquipamento(this)">+ Adicionar foto</button></div>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    <div class="os-actions-line"><button type="button" class="btn-primary-green" onclick="adicionarEquipamento()">+ Adicionar equipamento</button></div>
+                    <div class="os-actions-line"><button type="button" class="gf-action-secondary btn-primary-green" onclick="adicionarEquipamento()">+ Adicionar equipamento</button></div>
                 </div>
             </section>
             <section class="os-form-section">
@@ -1348,7 +1348,7 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                 </div>
                 <div class="os-section-body">
                     <div class="table-shell"><table class="client-table"><thead><tr><th>Produto</th><th>Detalhes</th><th>Quant.</th><th>Valor</th><th>Desconto</th><th>Subtotal</th><th>Ação</th></tr></thead><tbody id="produto-tbody"></tbody></table></div>
-                    <div class="os-actions-line"><button type="button" class="btn-dark" onclick="adicionarItem('produto')">+ Adicionar produto</button></div>
+                    <div class="os-actions-line"><button type="button" class="gf-action-secondary btn-dark" onclick="adicionarItem('produto')">+ Adicionar produto</button></div>
                 </div>
             </section>
 
@@ -1359,7 +1359,7 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                 </div>
                 <div class="os-section-body">
                     <div class="table-shell"><table class="client-table"><thead><tr><th>Serviço</th><th>Detalhes</th><th>Quant.</th><th>Valor</th><th>Desconto</th><th>Subtotal</th><th>Ação</th></tr></thead><tbody id="servico-tbody"></tbody></table></div>
-                    <div class="os-actions-line"><button type="button" class="btn-dark" onclick="adicionarItem('servico')">+ Adicionar serviço</button></div>
+                    <div class="os-actions-line"><button type="button" class="gf-action-secondary btn-dark" onclick="adicionarItem('servico')">+ Adicionar serviço</button></div>
                 </div>
             </section>
 
@@ -1405,7 +1405,7 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                 </div>
                 <div class="os-section-body">
                     <div class="os-note">Utilize este espaço para anexar comprovantes e documentos. A função de upload será ligada em etapa posterior.</div>
-                    <div class="os-actions-line"><button type="button" class="btn-dark">Selecionar arquivo</button></div>
+                    <div class="os-actions-line"><button type="button" class="gf-action-secondary btn-dark">Selecionar arquivo</button></div>
                 </div>
             </section>
 
@@ -1420,7 +1420,7 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                         <div class="form-group"><label for="os_observacoes_internas">Observações internas</label><textarea id="os_observacoes_internas" name="os_observacoes_internas" rows="6" class="form-control os-textarea os-observacoes-principais" placeholder="Uso interno. Não será impresso no pedido"></textarea></div>
                         <div class="form-group os-span-2"><label for="os_servico_executado">Serviço executado</label><textarea id="os_servico_executado" name="os_servico_executado" class="form-control os-textarea" placeholder="Resumo da execução"></textarea></div>
                     </div>
-                    <div class="form-actions"><label for="os-cadastro-toggle" class="btn-light">Cancelar</label><button type="submit" class="btn-primary-green">Cadastrar</button></div>
+                    <div class="form-actions"><label for="os-cadastro-toggle" class="btn-light">Cancelar</label><button type="submit" class="gf-action-confirm btn-primary-green">Cadastrar</button></div>
                 </div>
             </section>
         </form>
@@ -1446,7 +1446,7 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                         <option value="100" {% if por_pagina == 100 %}selected{% endif %}>100 por página</option>
                     </select>
 
-                    <button type="submit" class="btn-dark">Buscar</button>
+                    <button type="submit" class="gf-action-secondary btn-dark">Buscar</button>
 
                     {% if busca %}
                         <a href="{{ url_for('ordens_servico', por_pagina=por_pagina, ordenar=ordenar, direcao=direcao) }}" class="clear-search-link">Limpar</a>
@@ -1487,15 +1487,15 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                                     <td class="os-list-value">{{ os.valor_total }}</td>
                                     <td>
                                         <div class="action-buttons os-action-wrap">
-                                            <a href="/ordens-servico/{{ os.id }}" title="Ver OS" aria-label="Ver OS" class="action-button view">🔍</a>
-                                            <a href="/ordens-servico/{{ os.id }}/editar" title="Editar OS" aria-label="Editar OS" class="action-button edit">✎</a>
+                                            <a href="/ordens-servico/{{ os.id }}" title="Ver OS" aria-label="Ver OS" class="gf-action-secondary action-button view">🔍</a>
+                                            <a href="/ordens-servico/{{ os.id }}/editar" title="Editar OS" aria-label="Editar OS" class="gf-action-secondary action-button edit">✎</a>
                                             <form action="/ordens-servico/{{ os.id }}/excluir" method="post" style="display:inline;" onsubmit="return confirm('Deseja excluir esta OS? Se estiver finalizada, as integrações finais serão estornadas antes da exclusão.');">
-                                                <button type="submit" class="action-button delete" title="Excluir OS" aria-label="Excluir OS">×</button>
+                                                <button type="submit" class="gf-action-danger action-button delete" title="Excluir OS" aria-label="Excluir OS">×</button>
                                             </form>
                                             <div class="budget-action-menu">
                                                 <button
                                                     type="button"
-                                                    class="gf-action-dialog-trigger"
+                                                    class="gf-action-secondary gf-action-dialog-trigger"
                                                     title="Mais ações da OS"
                                                     aria-label="Mais ações da OS"
                                                     aria-haspopup="dialog"
@@ -1579,8 +1579,8 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                 <div id="quick-cliente-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalClienteRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarClienteRapidoGeral()">Salvar cliente</button>
                 </div>
             </div>
         </div>
@@ -1620,8 +1620,8 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                 <div id="quick-responsavel-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalResponsavelRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarResponsavelRapidoGeral()">Salvar responsável</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalResponsavelRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarResponsavelRapidoGeral()">Salvar responsável</button>
                 </div>
             </div>
         </div>
@@ -1653,7 +1653,7 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                             <span>${rotulo}</span>
                             <small>Dados principais na linha, detalhes abaixo.</small>
                         </div>
-                        <button type="button" class="action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button>
+                        <button type="button" class="gf-action-danger action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button>
                     </div>
                     <div class="table-shell os-equipamentos-table-shell">
                         <table class="client-table os-equipamentos-table">
@@ -1684,7 +1684,7 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                                     <td><input name="os_marca" type="text" class="form-control"></td>
                                     <td><input name="os_modelo" type="text" class="form-control"></td>
                                     <td><input name="os_serie" type="text" class="form-control"></td>
-                                    <td class="os-equipamento-remover-cell"><button type="button" class="action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button></td>
+                                    <td class="os-equipamento-remover-cell"><button type="button" class="gf-action-danger action-button delete" title="Remover equipamento" aria-label="Remover equipamento" onclick="removerEquipamento(this)">×</button></td>
                                 </tr>
                             </tbody>
                         </table>
@@ -1714,7 +1714,7 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="os-actions-line"><button type="button" class="btn-dark" onclick="adicionarLinhaFotoEquipamento(this)">+ Adicionar foto</button></div>
+                            <div class="os-actions-line"><button type="button" class="gf-action-secondary btn-dark" onclick="adicionarLinhaFotoEquipamento(this)">+ Adicionar foto</button></div>
                         </div>
                     </div>
                 `;
@@ -1848,7 +1848,7 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                     <td><input name="item_valor_unitario" type="text" value="${dados.valor_unitario || ""}" placeholder="0,00" class="form-control item-valor"></td>
                     <td><input name="item_desconto" type="text" value="${dados.desconto || ""}" placeholder="0,00" class="form-control item-desconto"></td>
                     <td><input name="item_subtotal" type="text" value="${dados.subtotal || ""}" placeholder="0,00" class="form-control item-subtotal" readonly></td>
-                    <td><button type="button" class="action-button delete" title="Remover ${tipoLabel}" aria-label="Remover ${tipoLabel}" onclick="removerLinha(this)">×</button></td>
+                    <td><button type="button" class="gf-action-danger action-button delete" title="Remover ${tipoLabel}" aria-label="Remover ${tipoLabel}" onclick="removerLinha(this)">×</button></td>
                 `;
 
                 const selectDescricao = linha.querySelector(".item-descricao");
@@ -1932,8 +1932,8 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                 <div id="quick-equipamento-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalEquipamentoRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarEquipamentoRapidoGeral()">Salvar equipamento</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalEquipamentoRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarEquipamentoRapidoGeral()">Salvar equipamento</button>
                 </div>
             </div>
         </div>
@@ -2173,8 +2173,8 @@ Motivo: Permitir alterar status, editar e excluir OS finalizadas; reabertura est
                 <div id="quick-item-error" class="quick-modal-error"></div>
 
                 <div class="quick-modal-actions">
-                    <button type="button" class="btn-light" onclick="fecharModalItemRapidoGeral()">Cancelar</button>
-                    <button type="button" class="btn-primary-green" onclick="salvarItemRapidoGeral()">Salvar item</button>
+                    <button type="button" class="gf-action-secondary btn-light" onclick="fecharModalItemRapidoGeral()">Cancelar</button>
+                    <button type="button" class="gf-action-confirm btn-primary-green" onclick="salvarItemRapidoGeral()">Salvar item</button>
                 </div>
             </div>
         </div>
