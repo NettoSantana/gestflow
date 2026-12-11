@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-07 (America/Bahia; horário exato não disponível)
-# Motivo: Vinculação segura do WhatsApp no piloto DEV, código de uso único, revogação e proteção de logs.
+# Último recode: 2026-12-11 10:14:33 (America/Bahia)
+# Motivo: Bloquear módulos internos após o vencimento do teste e preservar a reativação administrativa.
 
 from __future__ import annotations
 
@@ -3337,7 +3337,8 @@ def buscar_usuario_sessao_por_id(usuario_id: int) -> dict[str, Any] | None:
                 u.sessao_versao,
                 e.nome_fantasia AS empresa_nome,
                 e.plano AS empresa_plano,
-                e.status AS empresa_status
+                e.status AS empresa_status,
+                e.trial_fim AS empresa_trial_fim
             FROM usuarios u
             JOIN empresas e ON e.id = u.empresa_id
             WHERE u.id = ?
@@ -3367,7 +3368,8 @@ def revalidar_sessao_usuario() -> tuple[bool, str]:
         session.clear()
         return False, "Usuário inativo."
 
-    if str(usuario.get("empresa_status") or "").strip().lower() not in {"ativo", "trial"}:
+    status_empresa = str(usuario.get("empresa_status") or "").strip().lower()
+    if status_empresa not in {"ativo", "trial"}:
         session.clear()
         return False, "Empresa inativa."
 
@@ -3389,6 +3391,9 @@ def revalidar_sessao_usuario() -> tuple[bool, str]:
     session["usuario_permissoes_json"] = str(usuario.get("permissoes_json") or "")
     session["empresa_nome"] = str(usuario.get("empresa_nome") or "")
     session["empresa_plano"] = str(usuario.get("empresa_plano") or "")
+    if status_empresa == "trial":
+        dias_restantes = calcular_dias_trial_restantes(usuario.get("empresa_trial_fim"))
+        g.empresa_trial_expirado = dias_restantes is not None and dias_restantes < 0
     return True, ""
 
 
@@ -3662,7 +3667,7 @@ def montar_aviso_trial_empresa() -> dict[str, Any]:
     if dias_restantes is None:
         texto = "Teste grátis ativo."
     elif dias_restantes < 0:
-        texto = "Seu teste grátis terminou. Escolha um plano para continuar usando o GestFlow."
+        texto = "Seu teste grátis terminou. Solicite a reativação ao administrador do GestFlow."
     elif dias_restantes == 0:
         texto = "Seu teste grátis termina hoje."
     elif dias_restantes == 1:
@@ -4452,6 +4457,28 @@ def exigir_login_rotas_internas() -> Response | None:
     sessao_valida, mensagem_sessao = revalidar_sessao_usuario()
     if not sessao_valida:
         return redirect(url_for("login", erro=mensagem_sessao))
+
+    if g.get("empresa_trial_expirado") and not usuario_logado_eh_admin_sistema():
+        if request.endpoint == "sair":
+            return None
+
+        permite_ver_plano = (
+            request.method in {"GET", "HEAD"}
+            and usuario_logado_eh_administrador_empresa()
+        )
+        if permite_ver_plano and request.endpoint == "configuracoes" and request.path == "/configuracoes/plano":
+            return None
+
+        mensagem = "Seu teste grátis terminou. Solicite a reativação ao administrador do GestFlow."
+        if request.is_json or request.accept_mimetypes.best == "application/json":
+            resposta = jsonify({"ok": False, "erro": mensagem})
+            resposta.status_code = 403
+        elif permite_ver_plano:
+            resposta = redirect("/configuracoes/plano")
+        else:
+            resposta = Response(mensagem, status=403, mimetype="text/plain")
+        resposta.headers["Cache-Control"] = "no-store"
+        return resposta
 
     rotas_liberadas_onboarding = {"onboarding", "sair", "concluir_tour", "static"}
     if request.endpoint not in rotas_liberadas_onboarding and empresa_precisa_onboarding():
