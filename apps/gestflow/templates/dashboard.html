@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\dashboard.html
-Último recode: 2026-08-27 23:12 (America/Bahia)
-Motivo: Adicionar a opção de pular permanentemente a configuração inicial do Dashboard, usando a rota de persistência já existente no backend.
+Último recode: 2026-12-11 10:03:03 (America/Bahia)
+Motivo: Aplicar ao Dashboard a hierarquia visual do GestFlow, com cards mais discretos e destaque para situações de atenção.
 #}
 
 <!DOCTYPE html>
@@ -46,13 +46,11 @@ Motivo: Adicionar a opção de pular permanentemente a configuração inicial do
             max-width: 42px;
             min-height: 8px;
             border-radius: 12px 12px 4px 4px;
-            background: linear-gradient(180deg, #2563eb, #1d4ed8);
-            box-shadow: 0 6px 14px rgba(37, 99, 235, 0.18);
+            background: #2563eb;
         }
 
         .dashboard-bar.outflow {
-            background: linear-gradient(180deg, #ef4444, #dc2626);
-            box-shadow: 0 6px 14px rgba(220, 38, 38, 0.15);
+            background: #dc2626;
         }
 
         .dashboard-bar-label {
@@ -252,9 +250,8 @@ Motivo: Adicionar a opção de pular permanentemente a configuração inicial do
             margin-bottom: 18px;
             padding: 22px;
             border: 1px solid #bfdbfe;
-            border-radius: 18px;
-            background: linear-gradient(135deg, #eff6ff, #ffffff 74%);
-            box-shadow: 0 10px 28px rgba(15, 98, 254, 0.07);
+            border-radius: 8px;
+            background: #ffffff;
         }
         .primeiros-passos-header {
             display: flex;
@@ -300,16 +297,38 @@ Motivo: Adicionar a opção de pular permanentemente a configuração inicial do
             .primeiros-passos-footer { align-items: flex-start; flex-direction: column; }
         }
 
-        /* PADRAO VISUAL ORCAMENTOS - DASHBOARD */
+        /* Superfícies e indicadores do Dashboard */
         .dashboard-page {
             padding-bottom: 280px;
         }
 
-        .dashboard-page .table-panel,
-        .dashboard-page .dashboard-panel {
-            border-radius: 16px;
+        .dashboard-page .panel,
+        .dashboard-page .cards > .card,
+        .dashboard-page .status-mini-card {
+            border-radius: 8px;
             background: #ffffff;
-            box-shadow: 0 10px 30px rgba(15, 23, 42, 0.04);
+            box-shadow: none;
+        }
+
+        .dashboard-page .cards > .card {
+            min-height: 96px;
+            align-items: flex-start;
+        }
+
+        .dashboard-page .card-success .card-info p {
+            color: #15803d;
+        }
+
+        .dashboard-page .cards > a:hover,
+        .dashboard-page .status-mini-card:hover {
+            background: #f8fbff;
+            border-color: #93c5fd;
+        }
+
+        .dashboard-page .cards > a:focus-visible,
+        .dashboard-page .status-mini-card:focus-visible {
+            outline: 2px solid #0f62fe;
+            outline-offset: 2px;
         }
 
         .dashboard-lista-shell {
@@ -334,24 +353,12 @@ Motivo: Adicionar a opção de pular permanentemente a configuração inicial do
 
         .dashboard-lista-table tbody tr {
             background: #ffffff;
-            box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05);
-            border-radius: 14px;
         }
 
         .dashboard-lista-table tbody td {
             border-bottom: 0 !important;
             padding-top: 14px !important;
             padding-bottom: 14px !important;
-        }
-
-        .dashboard-lista-table tbody td:first-child {
-            border-top-left-radius: 14px;
-            border-bottom-left-radius: 14px;
-        }
-
-        .dashboard-lista-table tbody td:last-child {
-            border-top-right-radius: 14px;
-            border-bottom-right-radius: 14px;
         }
 
     </style>
@@ -413,37 +420,30 @@ Motivo: Adicionar a opção de pular permanentemente a configuração inicial do
 <section class="cards cards-primary">
 
             <a href="/financeiro/receber" class="card card-success" style="text-decoration: none;">
-                <div class="card-icon">R$</div>
                 <div class="card-info">
                     <h3>Receber hoje</h3>
                     <p>R$ {{ "%.2f"|format(financeiro_dash.receber_hoje|default(0))|replace(".", ",") }}</p>
                     <span>{{ financeiro_dash.quantidade_receber_hoje|default(0) }} títulos hoje</span>
                 </div>
-                <div class="mini-trend trend-success">⌁</div>
             </a>
 
-            <a href="/financeiro/pagar" class="card card-danger" style="text-decoration: none;">
-                <div class="card-icon">R$</div>
+            <a href="/financeiro/pagar" class="card" style="text-decoration: none;">
                 <div class="card-info">
                     <h3>Pagar hoje</h3>
                     <p>R$ {{ "%.2f"|format(financeiro_dash.pagar_hoje|default(0))|replace(".", ",") }}</p>
                     <span>{{ financeiro_dash.quantidade_pagar_hoje|default(0) }} títulos hoje</span>
                 </div>
-                <div class="mini-trend trend-danger">⌁</div>
             </a>
 
             <a href="/financeiro/fluxo-caixa" class="card card-blue" style="text-decoration: none;">
-                <div class="card-icon">▣</div>
                 <div class="card-info">
                     <h3>Saldo previsto</h3>
                     <p>R$ {{ "%.2f"|format(financeiro_dash.saldo_previsto|default(0))|replace(".", ",") }}</p>
                     <span>A receber - a pagar</span>
                 </div>
-                <div class="mini-trend trend-blue">⌁</div>
             </a>
 
-            <a href="/vendas" class="card card-warning" style="text-decoration: none;">
-                <div class="card-icon">▤</div>
+            <a href="/vendas" class="card" style="text-decoration: none;">
                 <div class="card-info">
                     <h3>Vendas do mês</h3>
                     <p>R$ {{ "%.2f"|format(vendas_mes.valor_total|default(0))|replace(".", ",") }}</p>
@@ -456,7 +456,6 @@ Motivo: Adicionar a opção de pular permanentemente a configuração inicial do
         <section class="cards cards-secondary">
 
             <a href="/orcamentos" class="card stat-card" style="text-decoration: none;">
-                <div class="card-icon">▣</div>
                 <div class="card-info">
                     <p>{{ orcamentos_abertos.quantidade }}</p>
                     <h3>Orçamentos abertos</h3>
@@ -465,7 +464,6 @@ Motivo: Adicionar a opção de pular permanentemente a configuração inicial do
             </a>
 
             <a href="/ordens-servico" class="card stat-card" style="text-decoration: none;">
-                <div class="card-icon">▤</div>
                 <div class="card-info">
                     <p>{{ ordens_abertas.quantidade }}</p>
                     <h3>Ordens de Serviço abertas</h3>
@@ -474,7 +472,6 @@ Motivo: Adicionar a opção de pular permanentemente a configuração inicial do
             </a>
 
             <a href="/estoque/movimentacoes" class="card stat-card" style="text-decoration: none;">
-                <div class="card-icon">▧</div>
                 <div class="card-info">
                     <p>{{ produtos_dash.em_estoque }}</p>
                     <h3>Produtos em estoque</h3>
@@ -483,7 +480,6 @@ Motivo: Adicionar a opção de pular permanentemente a configuração inicial do
             </a>
 
             <a href="/clientes" class="card stat-card" style="text-decoration: none;">
-                <div class="card-icon">☷</div>
                 <div class="card-info">
                     <p>{{ clientes_dash.ativos }}</p>
                     <h3>Clientes ativos</h3>
@@ -502,11 +498,11 @@ Motivo: Adicionar a opção de pular permanentemente a configuração inicial do
                 <span>A pagar em aberto</span>
                 <strong>R$ {{ "%.2f"|format(financeiro_dash.a_pagar_aberto|default(0))|replace(".", ",") }}</strong>
             </a>
-            <a href="/financeiro/receber" class="status-mini-card warning" style="text-decoration: none;">
+            <a href="/financeiro/receber" class="status-mini-card{% if financeiro_dash.quantidade_receber_vencido|default(0)|int > 0 %} warning{% endif %}" style="text-decoration: none;">
                 <span>Recebimentos vencidos</span>
                 <strong>{{ financeiro_dash.quantidade_receber_vencido|default(0) }} títulos</strong>
             </a>
-            <a href="/financeiro/pagar" class="status-mini-card warning" style="text-decoration: none;">
+            <a href="/financeiro/pagar" class="status-mini-card{% if financeiro_dash.quantidade_pagar_vencido|default(0)|int > 0 %} warning{% endif %}" style="text-decoration: none;">
                 <span>Pagamentos vencidos</span>
                 <strong>{{ financeiro_dash.quantidade_pagar_vencido|default(0) }} títulos</strong>
             </a>
