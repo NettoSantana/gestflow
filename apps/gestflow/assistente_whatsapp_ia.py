@@ -1,6 +1,6 @@
 # Caminho: apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-15 06:29:09 (America/Bahia)
-# Motivo: Transferir rascunho global ao Gerador e resolver clientes por nome parcial.
+# Último recode: 2026-12-15 06:45 (America/Bahia)
+# Motivo: Converter orçamento em OS pelo WhatsApp e compartilhar busca parcial de clientes.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -241,6 +241,84 @@ class Contexto:
         if m == "cadastro" and not any(self.pode(t, "criar") for t in cadastro.TIPOS.values()):
             raise PermissionError
 
+    def converter_os(self, texto, tipo, iniciar=False):
+        self.exigir("orcamentos")
+        self.exigir("ordens_servico", "criar")
+        self.exigir("clientes")
+        t = norm(texto).strip("!?. ")
+        d = {} if iniciar else self.info.get("d", {})
+        self.travar()
+        def guardar(dados):
+            self.salvar(dict(m="converter_os", d=dados))
+        if not iniciar and t in ("cancelar", "0", "descartar"):
+            self.salvar({})
+            return "Conversão cancelada. Nenhuma OS foi criada.", None
+        oid = d.get("id")
+        if not iniciar and oid and t in ("1", "confirmar os", "confirmar conversao") and tipo == "text":
+            registro = self.a.buscar_orcamento_por_id(oid)
+            if not registro:
+                guardar({})
+                return "Orçamento indisponível. Informe outro número ou cliente.", None
+            itens = self.a.listar_orcamento_itens(oid)
+            assinatura = hashlib.sha256(json.dumps([registro, itens], sort_keys=True, default=str).encode()).hexdigest()
+            if assinatura == d.get("assinatura"):
+                token = transacao.set(Unidade(self.conn))
+                try:
+                    os_id = self.a.gerar_ordem_servico_por_orcamento_db(oid)
+                    if not os_id:
+                        raise ValueError("conversão")
+                    os_reg = self.a.buscar_ordem_servico_por_id(os_id)
+                    self.salvar({})
+                    return f"OS {os_reg['numero']} disponível. ID {os_id}. Envie PDF OS {os_id}.", None
+                finally:
+                    transacao.reset(token)
+            t = str(oid)
+        elif not iniciar and t in ("voltar", "menu"):
+            guardar({})
+            return "Informe o cliente ou número do orçamento.", None
+        elif not iniciar and t in ("continuar", "previa"):
+            t = str(oid) if oid else d.get("busca", "")
+        elif not iniciar and not oid and tipo == "text" and t.isdigit() and 1 <= int(t) <= len(d.get("opcoes", [])):
+            t = str(d["opcoes"][int(t)-1])
+        elif not iniciar and oid and t in ("confirmar os", "confirmar conversao", "1"):
+            return "Confirme a conversão por texto.", None
+        if iniciar:
+            t = ""
+        if not t:
+            guardar({})
+            return "Qual o cliente ou número do orçamento que deseja transformar em OS?", None
+        rows = self.conn.execute(
+            "SELECT id,numero,cliente,status,valor_total FROM orcamentos WHERE empresa_id=? ORDER BY id DESC",
+            (self.eid,),
+        ).fetchall()
+        exatos = [r for r in rows if t in (str(r["id"]), norm(str(r["numero"] or "")))]
+        candidatos = exatos or [r for r in rows if len(t) >= 3 and t in norm(str(r["cliente"] or ""))]
+        if not candidatos:
+            guardar({})
+            return "Não encontrei orçamento. Informe outro cliente ou número.", None
+        if len(candidatos) > 1:
+            candidatos = candidatos[:6]
+            guardar(dict(opcoes=[r["id"] for r in candidatos], busca=t))
+            return "*Escolha o orçamento*\n" + "\n".join(
+                f"{i} — {r['numero']} • {r['cliente']} • {r['status']} • R$ {r['valor_total']}"
+                for i, r in enumerate(candidatos, 1)
+            ) + "\n0 — Cancelar\nOu informe o número completo do orçamento.", None
+        oid = candidatos[0]["id"]
+        registro = self.a.buscar_orcamento_por_id(oid)
+        if not registro:
+            guardar({})
+            return "Orçamento indisponível. Informe outro número.", None
+        existente = self.a.buscar_ordem_servico_por_orcamento_id(oid)
+        if existente:
+            self.salvar({})
+            return f"Já existe a OS {existente['numero']} vinculada. Envie PDF OS {existente['id']}.", None
+        itens = self.a.listar_orcamento_itens(oid)
+        assinatura = hashlib.sha256(json.dumps([registro, itens], sort_keys=True, default=str).encode()).hexdigest()
+        guardar(dict(id=oid, assinatura=assinatura))
+        return (f"*Converter orçamento em OS*\n{registro['numero']} • {registro['cliente']}"
+                f"\nStatus: {registro['status']}\nValor: R$ {registro['valor_total']}\nItens: {len(itens)}"
+                "\n\n1 — Confirmar conversão\nVOLTAR — Buscar outro\n0 — Cancelar"), None
+
     def migrar_gerador(self, texto):
         self.acesso("gerador")
         self.exigir("orcamentos", "editar")
@@ -279,7 +357,7 @@ class Contexto:
         if aprovar:
             self.travar()
         opcoes = []
-        if m == "gerador" and self.texto(d, "cliente") and not self.cliente(d["cliente"]):
+        if m in ("gerador", "os") and self.texto(d, "cliente") and not self.cliente(d["cliente"]):
             busca = norm(str(d["cliente"]))
             if len(busca) >= 3:
                 rows = self.conn.execute(
@@ -364,6 +442,15 @@ class Contexto:
             re.match(r"^(?:confirm|apro[vb]|cancel|enviar|gerar orcamento$)", t) or t.isdigit()
         ):
             return "Use texto para confirmar, cancelar ou escolher opções numéricas.", None
+        conversao = bool(re.search(r"\b(?:transform\w*|convert\w*|convers\w*|ger\w*|cri\w*)\b", t)
+                         and re.search(r"\borcamento\b", t)
+                         and re.search(r"\b(?:os|ordem de servico)\b", t))
+        if m == "converter_os" and tipo not in ("text", "audio"):
+            return "Informe o cliente ou número do orçamento por texto ou áudio.", None
+        if tipo in ("text", "audio") and (conversao or m == "converter_os"):
+            if ctx["etapas"] or m not in ("", "menu", "os", "converter_os"):
+                return "Conclua ou cancele o rascunho pendente antes da conversão.", None
+            return self.converter_os(texto, tipo, iniciar=conversao)
         migracao = t in ("gerador", "gerador de orcamentos") or bool(re.search(
             r"\b(?:calcul\w*|us\w*|utiliz\w*|mud\w*|pass\w*|transfer\w*)\b.{0,60}\bgerador\b", t
         ))
@@ -385,7 +472,7 @@ class Contexto:
                     None,
                 )
             opcoes = self.info.get("clientes_opcoes", [])
-            if m == "gerador" and tipo == "text" and re.fullmatch(r"[1-6]", t) and int(t) <= len(opcoes):
+            if m in ("gerador", "os") and tipo == "text" and re.fullmatch(r"[1-6]", t) and int(t) <= len(opcoes):
                 novo = dict(d, cliente=opcoes[int(t) - 1])
                 return self.revisar(m, novo, hist + [d])
             if t == norm(COMANDOS[m]) and tipo == "text":
@@ -405,6 +492,14 @@ class Contexto:
                 )
             if m in ("status", "baixa") or t.startswith(("confirmar", "aprovar")):
                 return "Digite " + COMANDOS[m] + " ou CANCELAR.", None
+            if m == "os" and tipo in ("text", "audio") and not self.cliente(self.texto(d, "cliente")):
+                busca = norm(texto)
+                if len(busca) >= 3 and len(busca) <= 200:
+                    rows = self.conn.execute(
+                        "SELECT nome FROM clientes WHERE empresa_id=? AND lower(trim(status))='ativo'", (self.eid,)
+                    ).fetchall()
+                    if any(busca in norm(r["nome"]) for r in rows):
+                        return self.revisar(m, dict(d, cliente=texto.strip()), hist + ([d] if d else []))
             if m == "os" and t == "listar os" and not d:
                 self.salvar({})
                 return ordem.listar(self), None
