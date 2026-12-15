@@ -1,6 +1,6 @@
 # Caminho: apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-15 06:45 (America/Bahia)
-# Motivo: Converter orçamento em OS pelo WhatsApp e compartilhar busca parcial de clientes.
+# Último recode: 2026-12-15 (America/Bahia)
+# Motivo: Separar menu de OS, consulta e seleção de técnicos no WhatsApp.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -123,6 +123,16 @@ MENU = """*GestFlow • Assistente*
 7 · Contas a receber
 
 Envie um número ou diga o que deseja fazer."""
+MENU_OS = """*Ordens de serviço*
+1 — Criar nova OS
+2 — Consultar OS
+3 — Transformar orçamento em OS
+4 — Atualizar status
+5 — Registrar execução
+6 — Enviar fotos
+7 — Gerar PDF
+0 — Menu principal"""
+
 AJUDA = {
     "gerador": "Descreva o serviço, cliente, equipe, materiais e condições. Pode enviar áudio.",
     "cadastro": "Envie o tipo e os dados do cliente, fornecedor, funcionário, produto ou serviço.",
@@ -240,6 +250,30 @@ class Contexto:
             self.exigir("clientes")
         if m == "cadastro" and not any(self.pode(t, "criar") for t in cadastro.TIPOS.values()):
             raise PermissionError
+
+    def consultar_os(self, status="", cliente=""):
+        self.exigir("ordens_servico")
+        rows = self.conn.execute(
+            "SELECT id,numero,cliente,status,data_previsao FROM ordens_servico WHERE empresa_id=? ORDER BY id DESC",
+            (self.eid,),
+        ).fetchall()
+        encontrados = [r for r in rows if (not status or norm(str(r["status"] or "")) == norm(status))
+                       and (not cliente or norm(cliente) in norm(str(r["cliente"] or "")))]
+        if not encontrados:
+            return "Nenhuma OS encontrada para esta consulta.", None
+        msg = "*Ordens de serviço*\n" + "\n".join(
+            f"ID {r['id']} • {r['numero']} • {r['cliente']} • {r['status']}"
+            for r in encontrados[:15]
+        )
+        return msg + "\nMostrando até 15 registros. Envie PDF OS e o ID para o relatório.", None
+
+    def tecnicos_os(self):
+        self.exigir("ordens_servico", "criar")
+        rows = self.conn.execute(
+            "SELECT nome FROM funcionarios WHERE empresa_id=? AND lower(trim(status))='ativo' ORDER BY nome,id",
+            (self.eid,),
+        ).fetchall()
+        return list(dict.fromkeys(r["nome"] for r in rows if r["nome"]))
 
     def converter_os(self, texto, tipo, iniciar=False):
         self.exigir("orcamentos")
@@ -370,6 +404,16 @@ class Contexto:
                     d["cliente"] = candidatos[0]
                 elif candidatos:
                     opcoes = list(dict.fromkeys(candidatos))[:6]
+        tecnicos = []
+        if m == "os" and self.cliente(self.texto(d, "cliente")):
+            nomes = self.tecnicos_os()
+            nome = self.texto(d, "tecnico")
+            exatos = [n for n in nomes if norm(n) == norm(nome)]
+            if len(exatos) == 1:
+                d["tecnico"] = exatos[0]
+            else:
+                d["tecnico"] = ""
+                tecnicos = nomes[:15]
         mod = MODS[m]
         avaliar = (
             gerador.calcular if m == "gerador" else ordem.revisar if m == "status" else mod.preparar
@@ -393,7 +437,11 @@ class Contexto:
         if aprovar:
             msg = "A prévia mudou ou está incompleta. Confira novamente.\n" + msg
         self.salvar(dict(m=m, d=d, hist=hist[-4:], assinatura=assinatura if ok else "",
-                         clientes_opcoes=opcoes, origem_global=self.info.get("origem_global") if m == "gerador" else None))
+                         clientes_opcoes=opcoes, tecnicos_opcoes=tecnicos,
+                         origem_global=self.info.get("origem_global") if m == "gerador" else None))
+        if m == "os" and self.cliente(self.texto(d, "cliente")) and not self.texto(d, "tecnico"):
+            msg = ("Selecione um técnico:\n" + "\n".join(f"{i} — {n}" for i, n in enumerate(tecnicos, 1))
+                   + "\nOu informe o nome completo.") if tecnicos else "Nenhum funcionário ativo disponível. Confira o cadastro no painel."
         if opcoes:
             msg += "\nQual cliente cadastrado?\n" + "\n".join(
                 f"{i} — {nome}" for i, nome in enumerate(opcoes, 1)
@@ -442,6 +490,61 @@ class Contexto:
             re.match(r"^(?:confirm|apro[vb]|cancel|enviar|gerar orcamento$)", t) or t.isdigit()
         ):
             return "Use texto para confirmar, cancelar ou escolher opções numéricas.", None
+        if tipo in ("text", "audio") and (t in ("mostrar os", "listar os", "minhas os", "consultar os", "ver os")
+                or re.fullmatch(r"(?:mostrar|listar|consultar|ver) (?:as )?ordens de servico", t)):
+            msg, _ = self.consultar_os()
+            return msg + ("\nRascunho preservado. Envie CONTINUAR para retomar." if m in MODS or m == "converter_os" else ""), None
+        if tipo in ("text", "audio") and not ctx["etapas"] and m in ("", "menu") and (
+                t in ("os", "ordens de servico", "menu os") or (m == "menu" and t == "3")):
+            self.exigir("ordens_servico")
+            self.salvar({"m": "os_menu"})
+            return MENU_OS, None
+        if m in ("os_menu", "os_consulta", "os_cliente"):
+            if tipo not in ("text", "audio") and not (m == "os_menu" and tipo == "image"):
+                return "Use texto ou áudio para escolher a operação.", None
+            if t in ("cancelar", "menu") or (m == "os_menu" and t == "0"):
+                self.salvar({"m": "menu"})
+                return MENU, None
+            if m != "os_menu":
+                if t in ("0", "voltar"):
+                    self.salvar({"m": "os_menu"})
+                    return MENU_OS, None
+                if m == "os_cliente":
+                    return self.consultar_os(cliente=t)
+                if t == "1":
+                    return self.consultar_os()
+                if t == "2":
+                    self.salvar({"m": "os_cliente"})
+                    return "Informe o nome do cliente.", None
+                opcoes = self.info.get("status_opcoes", [])
+                if t.isdigit() and 3 <= int(t) < 3 + len(opcoes):
+                    return self.consultar_os(status=opcoes[int(t)-3])
+                return "Escolha um número do menu de consulta ou envie VOLTAR.", None
+            if t in ("1", "nova os", "criar os"):
+                self.acesso("os")
+                self.salvar({"m": "os"})
+                return AJUDA["os"], None
+            if t == "2":
+                self.exigir("ordens_servico")
+                estados = self.a.listar_status_operacional_configurados("ordens_servico")
+                self.salvar({"m": "os_consulta", "status_opcoes": [e["codigo"] for e in estados]})
+                return ("*Consultar OS*\n1 — Todas\n2 — Buscar por cliente\n" +
+                        "\n".join(f"{i} — {e['nome']}" for i, e in enumerate(estados, 3)) +
+                        "\n0 — Voltar"), None
+            if t == "3":
+                return self.converter_os("converter orçamento em os", "text", iniciar=True)
+            instrucoes = {"4": "Envie INICIAR OS ou FINALIZAR OS seguido do ID.",
+                          "5": "Envie EXECUÇÃO OS, ID e descrição do trabalho.",
+                          "6": "Envie a foto com legenda FOTO ANTES OS ou FOTO DEPOIS OS e o ID.",
+                          "7": "Envie PDF OS seguido do ID."}
+            if t in instrucoes:
+                return instrucoes[t] + "\nPara consultar os IDs, envie LISTAR OS.", None
+            if re.fullmatch(r"(?:pdf|iniciar|finalizar|execucao|foto antes|foto depois) os #?\d{1,10}(?: .+)?", t, re.S):
+                m = ""
+            elif re.search(r"\b(?:transform\w*|convert\w*)\b", t) and "orcamento" in t:
+                return self.converter_os(texto, tipo, iniciar=True)
+            else:
+                return MENU_OS, None
         conversao = bool(re.search(r"\b(?:transform\w*|convert\w*|convers\w*|ger\w*|cri\w*)\b", t)
                          and re.search(r"\borcamento\b", t)
                          and re.search(r"\b(?:os|ordem de servico)\b", t))
@@ -472,6 +575,13 @@ class Contexto:
                     None,
                 )
             opcoes = self.info.get("clientes_opcoes", [])
+            tecnicos = self.info.get("tecnicos_opcoes", [])
+            if m == "os" and not opcoes and tipo == "text" and t.isdigit() and 1 <= int(t) <= len(tecnicos):
+                return self.revisar(m, dict(d, tecnico=tecnicos[int(t)-1]), hist + [d])
+            if m == "os" and not opcoes and tipo in ("text", "audio") and tecnicos:
+                nomes = [n for n in self.tecnicos_os() if norm(n) == t]
+                if len(nomes) == 1:
+                    return self.revisar(m, dict(d, tecnico=nomes[0]), hist + [d])
             if m in ("gerador", "os") and tipo == "text" and re.fullmatch(r"[1-6]", t) and int(t) <= len(opcoes):
                 novo = dict(d, cliente=opcoes[int(t) - 1])
                 return self.revisar(m, novo, hist + [d])
