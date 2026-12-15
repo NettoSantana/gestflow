@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-15 06:15 (America/Bahia)
-# Motivo: Corrigir transcrição de áudio e comandos universais no rascunho financeiro.
+# Último recode: 2026-12-15 19:02 (America/Bahia)
+# Motivo: Rota interna de leitura e diagnóstico sanitizado de recusas Meta.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -2190,7 +2190,17 @@ def enviar_payload_whatsapp(
         except json.JSONDecodeError:
             resposta_json = {"raw": bruto[:2000]}
         detalhe = _mensagem_erro_graph_whatsapp(resposta_json, exc.code)
-        app.logger.warning("Envio do WhatsApp recusado pela Meta: %s", exc.code if vinculo_piloto else detalhe)
+        if vinculo_piloto:
+            erro = resposta_json.get("error") if isinstance(resposta_json, dict) else {}
+            erro = erro if isinstance(erro, dict) else {}
+            app.logger.warning(
+                "WA Meta recusou http=%s codigo=%s subcodigo=%s tipo=%s bytes=%d tentativa=1 ref=%s",
+                exc.code, erro.get("code") if isinstance(erro.get("code"), int) else "-",
+                erro.get("error_subcode") if isinstance(erro.get("error_subcode"), int) else "-",
+                tipo, len(corpo), hashlib.sha256(corpo).hexdigest()[:16],
+            )
+        else:
+            app.logger.warning("Envio do WhatsApp recusado pela Meta: %s", detalhe)
         if tipo == "template":
             template_diagnostico = payload.get("template") or {}
             app.logger.warning(
@@ -5727,6 +5737,11 @@ def injetar_usuario_logado() -> dict[str, Any]:
     }
 
 
+@app.route("/internal/nettaudit/orcamentos", methods=["POST"])
+def nettaudit_orcamentos():
+    return wa_agentes.simular(sys.modules[__name__], request)
+
+
 @app.before_request
 def exigir_login_rotas_internas() -> Response | None:
     if (
@@ -5754,6 +5769,7 @@ def exigir_login_rotas_internas() -> Response | None:
         "service_worker",
         "health",
         "whatsapp_webhook",
+        "nettaudit_orcamentos",
         "twilio_webhook",
         "acompanhamento_os_publico",
         "os_cliente_publico",
