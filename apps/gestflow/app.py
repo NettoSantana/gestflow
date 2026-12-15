@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-15 01:25:09 (America/Bahia)
-# Motivo: Integrar agentes WhatsApp, cálculo e mídia preservando controle de trial.
+# Último recode: 2026-12-15 06:15 (America/Bahia)
+# Motivo: Corrigir transcrição de áudio e comandos universais no rascunho financeiro.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -3212,6 +3212,8 @@ def _wa_financeiro_receber(conn: sqlite3.Connection, remetente: str, texto: str,
             WHERE telefone=? AND usuario_id=? AND empresa_id=? AND sessao_versao=? AND vinculado_em=?""",
             (*chave,v["sessao_versao"],v["vinculado_em"])).fetchone()
     financeiro_pendente = etapa not in {"inicio","criado"}
+    if tipo == "text" and financeiro_pendente:
+        comando = {"cancelar": "cancelar financeiro", "continuar": "continuar financeiro"}.get(comando, comando)
     comercial_pendente = bool(comercial and comercial["etapa"] not in {"inicio","criado","aprovado"}
         and (agora-comercial["atualizado_em"]<86400 or comercial["etapa"]=="cliente_envio"))
     menu_ativo = conn.execute("""SELECT 1 FROM whatsapp_menu_principal WHERE telefone=? AND usuario_id=?
@@ -3929,7 +3931,7 @@ def _wa_audio_transcrever(media_id: str, phone_id: str, api_key: str) -> str:
     corpo.extend(f"\r\n--{fronteira}--\r\n".encode("ascii"))
     req = urllib.request.Request("https://api.openai.com/v1/audio/transcriptions", data=bytes(corpo), method="POST",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": f"multipart/form-data; boundary={fronteira}"})
-    with http.open(req, timeout=20) as resposta:
+    with urllib.request.urlopen(req, timeout=20) as resposta:
         dados = json.loads(resposta.read(65536))
     texto = str(dados.get("text") or "").strip()
     if not 0 < len(texto) <= 4000:
