@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\test_nettaudit_orcamentos.py
-# Último recode: 2026-12-15 19:06 (America/Bahia)
-# Motivo: Validar proteção SQLite e leitura comercial sem IA.
+# Último recode: 2026-12-15 19:09 (America/Bahia)
+# Motivo: Testar isolamento da cópia DEV e rejeição de tokens fora de ambiente.
 import importlib.util
 import sqlite3
 import sys
@@ -113,3 +113,37 @@ def test_extracao_sem_ia(piloto):
     a._wa_vinculo_identidade = checar
     r = enviar("Qual a entrada do orçamento 0001?")
     assert "10%" in r and "segredo" not in r and "<" not in r
+
+
+def test_copia_isolada(piloto, monkeypatch):
+    import base64, json, zlib
+    enviar, db, motor, a = piloto
+    token = "w"*32
+    monkeypatch.setenv("NETTAUDIT_FIXTURE_TOKEN", token)
+    dados = dict(rows=[["7", "ORC-2026-0007", "Exemplo", "Aberto", "01/12/2026", "7,01"]],
+                 docs={"7": dict(observacoes="Entrada de 20%")})
+    raw = base64.b64encode(zlib.compress(json.dumps(dados).encode())).decode()
+    monkeypatch.setenv("NETTAUDIT_FIXTURE_DEV", raw)
+    db.execute("DELETE FROM whatsapp_vinculos")
+    db.commit()
+    enviar("Liste todos os orçamentos", code=403)
+    del a.DB_PATH
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+    enviar("Liste todos os orçamentos", token=token, code=401)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "dev")
+    monkeypatch.setenv("NETTAUDIT_TOKEN", token)
+    enviar("Liste todos os orçamentos", token=token, code=401)
+    monkeypatch.setenv("NETTAUDIT_TOKEN", "x"*32)
+    original = motor.preparar_copia_dev
+    def verificar(app, conn, payload):
+        adaptador = original(app, conn, payload)
+        assert conn.execute("PRAGMA database_list").fetchone()[2] == ""
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("DELETE FROM orcamentos")
+        return adaptador
+    motor.preparar_copia_dev = verificar
+    motor.extrair = lambda *args: pytest.fail("cópia deve ser local")
+    assert "7,01" in enviar("Qual o total de todos os orçamentos?", token=token)
+    assert "20%" in enviar("Qual a entrada do orçamento 0007?", token=token)
+    monkeypatch.delenv("NETTAUDIT_FIXTURE_DEV")
+    enviar("Liste todos os orçamentos", token=token, code=503)

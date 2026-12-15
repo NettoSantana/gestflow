@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\assistente_whatsapp_ia.py
-# Último recode: 2026-12-15 19:06 (America/Bahia)
-# Motivo: Ler cláusulas sem dependência de IA e omitir itens de cálculo internos.
+# Último recode: 2026-12-15 19:09 (America/Bahia)
+# Motivo: Permitir cópia isolada em memória somente no DEV com credencial própria.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -359,6 +359,8 @@ class Contexto:
                 "Sem provas devolva lista vazia. Não invente nem execute ações."
             )
         try:
+            if getattr(self.a, "copia_dev", False):
+                raise ValueError
             dados = extrair(self.a, Leitura, pedido, {"tema": tema, "fontes": fontes,
                                                      "cadastro": {k: limpar(row[v]) for k, v in campos.items()}})
             evidencias = dados["evidencias"]
@@ -547,7 +549,7 @@ class Contexto:
                 class Intencao:
                     MODELO = {"campo": ""}
                     REGRAS = "Somente para leitura documental, identifique campo entre " + ", ".join(temas) + ". Se incerto, vazio."
-                if selecionado:
+                if selecionado and not getattr(self.a, "copia_dev", False):
                     try:
                         sugestao = extrair(self.a, Intencao, t, {})["campo"]
                         if sugestao in temas:
@@ -1195,15 +1197,67 @@ def consulta_segura(c, t, m):
     return resp.replace("<", "‹").replace(">", "›") if isinstance(resp, str) else resp
 
 
+def preparar_copia_dev(a, conn, conteudo):
+    import zlib
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from types import SimpleNamespace
+
+    dados = zlib.decompressobj()
+    raw = dados.decompress(base64.b64decode(conteudo, validate=True), 2_000_000)
+    if not dados.eof or dados.unused_data:
+        raise ValueError
+    base = json.loads(raw)
+    rows, docs = base["rows"], base["docs"]
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 1000 or not isinstance(docs, dict):
+        raise ValueError
+    conn.executescript("""
+        CREATE TABLE orcamentos(id INTEGER PRIMARY KEY,empresa_id INTEGER,numero TEXT,cliente TEXT,
+            status TEXT,data TEXT,valor_total TEXT,observacoes TEXT,prazo_entrega TEXT,validade TEXT,
+            forma_pagamento TEXT,modo_apresentacao TEXT,introducao TEXT,descricao_comercial TEXT);
+        CREATE TABLE orcamento_itens(id,empresa_id,orcamento_id,descricao,detalhes);
+    """)
+    estados = {}
+    for codigo, numero, cliente, status, data, valor in rows:
+        doc = docs.get(str(codigo), {})
+        if not isinstance(doc, dict) or not isinstance(status, str) or not status.strip():
+            raise ValueError
+        nome = status.split(" · ")[0].strip()
+        chave = norm(nome).replace(" ", "_")
+        estados[chave] = nome
+        campos = ("observacoes", "prazo_entrega", "validade", "forma_pagamento", "modo_apresentacao")
+        conn.execute("INSERT INTO orcamentos VALUES(?,-1,?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
+                     (int(codigo), numero, cliente, chave, data, valor, *(doc.get(k, "") for k in campos)))
+    conn.commit()
+    conn.execute("PRAGMA query_only=ON")
+    # Adaptador sem conexão, credenciais, remetente, acesso à IA ou relógio do ERP.
+    return SimpleNamespace(
+        app=a.app, copia_dev=True, hoje_empresa=lambda: datetime.now(ZoneInfo("America/Bahia")).date(),
+        _decimal_moeda=a._decimal_moeda, _formatar_decimal_brl=a._formatar_decimal_brl,
+        listar_status_orcamento_configurados=lambda eid: [dict(codigo=k, nome=n) for k, n in estados.items()],
+        normalizar_modulos_empresa=lambda _: {"orcamentos": True},
+        usuario_tem_permissao=lambda modulo, acao, _: modulo == "orcamentos" and acao == "visualizar",
+    )
+
+
 def simular(a, request):
     import hmac
     import sqlite3
     from contextlib import closing
     from itsdangerous import URLSafeTimedSerializer, BadData
     token = os.getenv("NETTAUDIT_TOKEN", "")
-    if len(token) < 32 or not hmac.compare_digest(request.headers.get("Authorization", "").encode(),
-                                                ("Bearer " + token).encode()):
+    token_dev = os.getenv("NETTAUDIT_FIXTURE_TOKEN", "")
+    auth = request.headers.get("Authorization", "").encode()
+    dev = os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() == "dev"
+    copia = len(token_dev) >= 32 and hmac.compare_digest(auth, ("Bearer " + token_dev).encode())
+    if copia and (not dev or token_dev == token):
         return {"error": "unauthorized"}, 401
+    if not copia and (len(token) < 32 or not hmac.compare_digest(auth, ("Bearer " + token).encode())):
+        return {"error": "unauthorized"}, 401
+
+    def negar(motivo):
+        a.app.logger.warning("NETTAUDIT acesso negado motivo=%s", motivo)
+        return {"error": motivo}, 403
     if not request.content_length or request.content_length > 65536 or request.cookies:
         return {"error": "invalid_request"}, 400
     body = request.get_json(silent=True)
@@ -1213,24 +1267,34 @@ def simular(a, request):
     if not isinstance(msg, str) or not 1 <= len(msg.strip()) <= 1000 or not isinstance(sid, str) or not 1 <= len(sid) <= 160:
         return {"error": "invalid_input"}, 400
     uid, eid = os.getenv("NETTAUDIT_USUARIO_ID"), os.getenv("NETTAUDIT_EMPRESA_ID")
-    if not (uid and eid) and (uid or eid or os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() != "dev"):
-        return {"error": "identity_required"}, 403
-    with closing(sqlite3.connect(a.DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+    if not copia and not (uid and eid) and (uid or eid or not dev):
+        return negar("identity_required")
+    destino = ":memory:" if copia else a.DB_PATH.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(destino, uri=True)) as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA query_only=ON")
-        conn.execute("BEGIN")
-        usuarios = conn.execute("""SELECT DISTINCT u.id,u.empresa_id,u.sessao_versao,u.perfil,
-            u.permissoes_json,e.modulos_ativos,u.nome,e.nome_fantasia FROM usuarios u
-            JOIN empresas e ON e.id=u.empresa_id JOIN whatsapp_vinculos w ON w.usuario_id=u.id
-            AND w.empresa_id=e.id AND w.sessao_versao=u.sessao_versao AND w.revogado_em IS NULL""")
-        alvo = [dict(u) for u in usuarios if ((str(u["id"]), str(u["empresa_id"])) == (uid, eid) if uid
-                else (norm(u["nome"] or ""), norm(u["nome_fantasia"] or "")) == ("enesio", "lr manutencao"))]
-        if len(alvo) != 1:
-            return {"error": "identity_unavailable"}, 403
-        v = alvo[0]
-        uid, eid, versao = v["id"], v["empresa_id"], v["sessao_versao"]
-        if not a._wa_vinculo_identidade(conn, uid, eid, versao):
-            return {"error": "access_denied"}, 403
+        if copia:
+            try:
+                a = preparar_copia_dev(a, conn, os.getenv("NETTAUDIT_FIXTURE_DEV", ""))
+            except Exception:
+                a.app.logger.warning("NETTAUDIT cópia DEV ausente ou inválida")
+                return {"error": "fixture_invalid"}, 503
+            uid, eid, versao = -1, -1, 1
+            v = dict(perfil="auditoria", permissoes_json="{}", modulos_ativos="{}")
+        else:
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("BEGIN")
+            usuarios = conn.execute("""SELECT DISTINCT u.id,u.empresa_id,u.sessao_versao,u.perfil,
+                u.permissoes_json,e.modulos_ativos,u.nome,e.nome_fantasia FROM usuarios u
+                JOIN empresas e ON e.id=u.empresa_id JOIN whatsapp_vinculos w ON w.usuario_id=u.id
+                AND w.empresa_id=e.id AND w.sessao_versao=u.sessao_versao AND w.revogado_em IS NULL""")
+            alvo = [dict(u) for u in usuarios if ((str(u["id"]), str(u["empresa_id"])) == (uid, eid) if uid
+                    else (norm(u["nome"] or ""), norm(u["nome_fantasia"] or "")) == ("enesio", "lr manutencao"))]
+            if len(alvo) != 1:
+                return negar("identity_unavailable")
+            v = alvo[0]
+            uid, eid, versao = v["id"], v["empresa_id"], v["sessao_versao"]
+            if not a._wa_vinculo_identidade(conn, uid, eid, versao):
+                return negar("access_denied")
         class Leitor(Contexto):
             def __init__(self):
                 self.a, self.conn, self.v, self.eid = a, conn, v, eid
@@ -1241,7 +1305,7 @@ def simular(a, request):
                 self.info = d
         c = Leitor()
         if not c.pode("orcamentos"):
-            return {"error": "module_denied"}, 403
+            return negar("module_denied")
         signer = URLSafeTimedSerializer(a.app.secret_key, salt=f"nettaudit:{uid}:{eid}:{versao}:{sid}")
         if body.get("context"):
             try:
@@ -1263,7 +1327,8 @@ def simular(a, request):
                 transacao.reset(chave)
         return {"answer": resposta, "context": {"state": signer.dumps(c.info)},
                 "records": getattr(c, "records", []), "evidence": getattr(c, "evidence", ""),
-                "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""), "source": "GestFlow / orçamentos",
+                "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                "source": "GestFlow / cópia isolada DEV" if copia else "GestFlow / orçamentos",
                 "transport": "simulated"}, 200
 
 def processar(a, tel, chave, entrada):
