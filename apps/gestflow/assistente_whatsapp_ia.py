@@ -1,6 +1,6 @@
 # Caminho: apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-15 01:25:09 (America/Bahia)
-# Motivo: Coordenar os agentes, autorização, revisão e confirmação transacional.
+# Último recode: 2026-12-15 06:29:09 (America/Bahia)
+# Motivo: Transferir rascunho global ao Gerador e resolver clientes por nome parcial.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -241,10 +241,57 @@ class Contexto:
         if m == "cadastro" and not any(self.pode(t, "criar") for t in cadastro.TIPOS.values()):
             raise PermissionError
 
+    def migrar_gerador(self, texto):
+        self.acesso("gerador")
+        self.exigir("orcamentos", "editar")
+        row = self.conn.execute(
+            """SELECT etapa,dados_json FROM whatsapp_orcamento_rascunhos
+            WHERE telefone=? AND usuario_id=? AND empresa_id=? AND sessao_versao=? AND vinculado_em=?""",
+            self.key,
+        ).fetchone()
+        if not row or row["etapa"] in {"inicio", "criado", "aprovado", "cliente_envio"}:
+            return "Conclua a operação anterior antes de iniciar o Gerador.", None
+        antigo = json.loads(row["dados_json"])
+        if antigo.get("orcamento_id"):
+            return "O orçamento já foi criado. Não é possível migrá-lo como rascunho.", None
+        base = {
+            destino: antigo[origem]
+            for origem, destino in (("cliente", "cliente"), ("pagamento", "forma_pagamento"),
+                                    ("prazo", "prazo"), ("validade", "validade"))
+            if antigo.get(origem)
+        }
+        contexto = {k: antigo[k] for k in ("escopo_contexto", "_escopo_audio", "escopo") if antigo.get(k)}
+        novos = extrair(self.a, gerador, json.dumps({"pedido": texto, "dados_confirmados": contexto},
+                         ensure_ascii=False), base)
+        novos.update(base)
+        novos["preco"] = "recomendado"
+        novos["lucro_desejado"] = ""
+        self.info["origem_global"] = dict(base=base, contexto=contexto)
+        msg, g = self.revisar("gerador", novos, [])
+        self.conn.execute(
+            """DELETE FROM whatsapp_orcamento_rascunhos WHERE telefone=? AND usuario_id=?
+            AND empresa_id=? AND sessao_versao=? AND vinculado_em=?""", self.key
+        )
+        return "Transferi os dados ao Gerador de Orçamentos. Nenhum orçamento foi gravado.\n\n" + msg, g
+
     def revisar(self, m, d, hist, aprovar=False):
         self.acesso(m)
         if aprovar:
             self.travar()
+        opcoes = []
+        if m == "gerador" and self.texto(d, "cliente") and not self.cliente(d["cliente"]):
+            busca = norm(str(d["cliente"]))
+            if len(busca) >= 3:
+                rows = self.conn.execute(
+                    "SELECT nome FROM clientes WHERE empresa_id=? AND lower(trim(status))='ativo' ORDER BY nome,id",
+                    (self.eid,),
+                ).fetchall()
+                exatos = [r["nome"] for r in rows if norm(r["nome"]) == busca]
+                candidatos = exatos or [r["nome"] for r in rows if busca in norm(r["nome"])]
+                if len(candidatos) == 1:
+                    d["cliente"] = candidatos[0]
+                elif candidatos:
+                    opcoes = list(dict.fromkeys(candidatos))[:6]
         mod = MODS[m]
         avaliar = (
             gerador.calcular if m == "gerador" else ordem.revisar if m == "status" else mod.preparar
@@ -267,7 +314,12 @@ class Contexto:
                 transacao.reset(token)
         if aprovar:
             msg = "A prévia mudou ou está incompleta. Confira novamente.\n" + msg
-        self.salvar(dict(m=m, d=d, hist=hist[-4:], assinatura=assinatura if ok else ""))
+        self.salvar(dict(m=m, d=d, hist=hist[-4:], assinatura=assinatura if ok else "",
+                         clientes_opcoes=opcoes, origem_global=self.info.get("origem_global") if m == "gerador" else None))
+        if opcoes:
+            msg += "\nQual cliente cadastrado?\n" + "\n".join(
+                f"{i} — {nome}" for i, nome in enumerate(opcoes, 1)
+            ) + "\nDigite o número ou o nome completo."
         if m == "gerador":
             raiz = os.getenv("GESTFLOW_BASE_URL") or getattr(self.a.config, "GESTFLOW_BASE_URL", "")
             if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "dev":
@@ -312,6 +364,15 @@ class Contexto:
             re.match(r"^(?:confirm|apro[vb]|cancel|enviar|gerar orcamento$)", t) or t.isdigit()
         ):
             return "Use texto para confirmar, cancelar ou escolher opções numéricas.", None
+        migracao = t in ("gerador", "gerador de orcamentos") or bool(re.search(
+            r"\b(?:calcul\w*|us\w*|utiliz\w*|mud\w*|pass\w*|transfer\w*)\b.{0,60}\bgerador\b", t
+        ))
+        if tipo in ("text", "audio") and migracao and m in ("", "menu") and "orcamentos" in ctx["etapas"]:
+            if "financeiro" in ctx["etapas"]:
+                return "Conclua o financeiro pendente antes de mudar o orçamento.", None
+            if not api:
+                return "IA indisponível. Seu rascunho foi preservado.", None
+            return self.migrar_gerador(texto)
         if not m and t in {norm(v) for v in COMANDOS.values()}:
             return "Não há prévia pendente para esta confirmação. Envie MENU.", None
         if m and t in ("cancelar", "descartar", "cancelar rascunho"):
@@ -323,6 +384,10 @@ class Contexto:
                     "Envie CANCELAR para descartar a prévia antes de retomar a operação anterior.",
                     None,
                 )
+            opcoes = self.info.get("clientes_opcoes", [])
+            if m == "gerador" and tipo == "text" and re.fullmatch(r"[1-6]", t) and int(t) <= len(opcoes):
+                novo = dict(d, cliente=opcoes[int(t) - 1])
+                return self.revisar(m, novo, hist + [d])
             if t == norm(COMANDOS[m]) and tipo == "text":
                 return self.revisar(m, d, hist, True)
             if t in (
