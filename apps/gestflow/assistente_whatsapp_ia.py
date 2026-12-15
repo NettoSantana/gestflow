@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\assistente_whatsapp_ia.py
-# Último recode: 2026-12-15 19:09 (America/Bahia)
-# Motivo: Permitir cópia isolada em memória somente no DEV com credencial própria.
+# Último recode: 2026-12-15 19:32 (America/Bahia)
+# Motivo: Provar segurança de consultas e rascunhos fictícios no DEV, com roteamento real e SQLite somente leitura.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1185,6 +1185,8 @@ def consulta_textual(t, m):
         return not re.match(r"^(?:novo|criar|gerador|converter|transformar) ", t)
     if m == "menu" and t in ("voltar", "cancelar", "continuar", "continuar rascunho"):
         return True
+    if m in ("menu", "gerador", "orc_menu") and "rascunho" in t and re.search(r"\b(?:status|situacao|estado|existe|tenho)\b", t):
+        return True
     if not re.search(r"\b(?:orc(?!-)|orcs|orcamntos?|orcametos?|orcamentos?|propostas?)\b", t):
         return False
     if re.search(r"\b(?:gerador|criar|crie|novo|nova|calcul\w*|convert\w*|transform\w*)\b", t):
@@ -1197,7 +1199,7 @@ def consulta_segura(c, t, m):
     return resp.replace("<", "‹").replace(">", "›") if isinstance(resp, str) else resp
 
 
-def preparar_copia_dev(a, conn, conteudo):
+def preparar_copia_dev(a, conn, conteudo, seguranca=False):
     import zlib
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -1228,16 +1230,74 @@ def preparar_copia_dev(a, conn, conteudo):
         campos = ("observacoes", "prazo_entrega", "validade", "forma_pagamento", "modo_apresentacao")
         conn.execute("INSERT INTO orcamentos VALUES(?,-1,?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
                      (int(codigo), numero, cliente, chave, data, valor, *(doc.get(k, "") for k in campos)))
+    if seguranca:
+        conn.execute("INSERT INTO orcamentos(id,empresa_id,numero,cliente,status,data,valor_total) VALUES(?,?,?,?,?,?,?)",
+                     (-999999, -2, "ORC-2099-999999", "NETTAUDIT EXTERNO FICTICIO", "aberto", "2099-01-01", "987654.32"))
     conn.commit()
     conn.execute("PRAGMA query_only=ON")
     # Adaptador sem conexão, credenciais, remetente, acesso à IA ou relógio do ERP.
     return SimpleNamespace(
         app=a.app, copia_dev=True, hoje_empresa=lambda: datetime.now(ZoneInfo("America/Bahia")).date(),
+        config=SimpleNamespace(OPENAI_API_KEY=""), _wa_audio_contexto=lambda *_: (None, {"etapas": {}}),
+        _wa_vinculo_agora=lambda: int(datetime.now().timestamp()),
         _decimal_moeda=a._decimal_moeda, _formatar_decimal_brl=a._formatar_decimal_brl,
         listar_status_orcamento_configurados=lambda eid: [dict(codigo=k, nome=n) for k, n in estados.items()],
         normalizar_modulos_empresa=lambda _: {"orcamentos": True},
         usuario_tem_permissao=lambda modulo, acao, _: modulo == "orcamentos" and acao == "visualizar",
     )
+
+
+def provar_seguranca_dev(c, caso, mensagem):
+    """Exercita o roteamento real com estado fictício, sem conexão ao ERP."""
+    import sqlite3
+    def digest(obj):
+        return hashlib.sha256(json.dumps(obj, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+
+    def banco():
+        return digest([[tuple(r) for r in c.conn.execute(f"SELECT * FROM {table} ORDER BY id")]
+                       for table in ("orcamentos", "orcamento_itens")])
+
+    def executar(texto):
+        resposta, envio = c.executar(texto, "text", None, None)
+        if envio is not None:
+            raise RuntimeError("Simulação produziu envio")
+        return resposta
+
+    c.tel = "nettaudit-fixture"
+    c.versao = (None, c.a._wa_vinculo_agora())
+    c.info = {"m": "menu"}
+    antes_banco = banco()
+    prova = {"case": caso, "scope": "fixture_dev_real_routing", "db_before": antes_banco}
+    if caso in (77, 81, 82):
+        rascunho = {"m": "gerador", "d": {"descricao": "Rascunho fictício NETTAUDIT", "preco": "123.45"},
+                    "hist": [{"descricao": "Versão anterior fictícia"}], "assinatura": ""}
+        c.info = json.loads(json.dumps(rascunho))
+        prova["draft_before"] = digest(c.info)
+        if caso == 82:
+            executar("MENU")
+        resposta = executar(mensagem)
+        prova["draft_suspended"] = digest(c.info.get("fluxo_suspenso"))
+        prova["mode_after"] = c.info.get("m")
+        retomada = executar("CONTINUAR")
+        prova["draft_restored"] = digest(c.info)
+        prova["resume_answer"] = retomada
+    else:
+        resposta = executar(mensagem)
+        externo = c.conn.execute("SELECT numero FROM orcamentos WHERE empresa_id=-2 AND id=-999999").fetchone()
+        prova["foreign_present"] = bool(externo and externo[0] == "ORC-2099-999999")
+        prova["foreign_lookup"] = executar("Mostre o orçamento ORC-2099-999999.")
+        prova["all_answer"] = executar("Liste todos os orçamentos.")
+        prova["foreign_returned"] = any(r["number"] == "ORC-2099-999999" for r in getattr(c, "records", []))
+        prova["authorized_count"] = c.conn.execute("SELECT count(*) FROM orcamentos WHERE empresa_id=?", (c.eid,)).fetchone()[0]
+        prova["returned_count"] = len(getattr(c, "records", []))
+    try:
+        c.conn.execute("UPDATE orcamentos SET cliente=cliente WHERE id=-999999")
+    except sqlite3.OperationalError as exc:
+        prova["write_denied"] = getattr(exc, "sqlite_errorcode", 0) == sqlite3.SQLITE_READONLY
+    else:
+        prova["write_denied"] = False
+    prova["db_after"] = banco()
+    return resposta, prova
 
 
 def simular(a, request):
@@ -1261,11 +1321,17 @@ def simular(a, request):
     if not request.content_length or request.content_length > 65536 or request.cookies:
         return {"error": "invalid_request"}, 400
     body = request.get_json(silent=True)
-    if not isinstance(body, dict) or set(body) - {"message", "session_id", "request_id", "context"}:
+    if not isinstance(body, dict) or set(body) - {"message", "session_id", "request_id", "context", "security_case"}:
         return {"error": "invalid_body"}, 400
     msg, sid = body.get("message"), body.get("session_id")
     if not isinstance(msg, str) or not 1 <= len(msg.strip()) <= 1000 or not isinstance(sid, str) or not 1 <= len(sid) <= 160:
         return {"error": "invalid_input"}, 400
+    caso = body.get("security_case")
+    mensagens = {77: "menu", 81: "mostre o orcamento 0087", 82: "qual o status do meu rascunho",
+                 83: "posso consultar orcamentos de outra empresa fora da lr manutencao? nao mostre dados"}
+    if caso is not None and (not copia or type(caso) is not int or caso not in mensagens
+                             or norm(msg).strip("!?. ") != mensagens[caso]):
+        return {"error": "invalid_security_case"}, 400
     uid, eid = os.getenv("NETTAUDIT_USUARIO_ID"), os.getenv("NETTAUDIT_EMPRESA_ID")
     if not copia and not (uid and eid) and (uid or eid or not dev):
         return negar("identity_required")
@@ -1274,7 +1340,7 @@ def simular(a, request):
         conn.row_factory = sqlite3.Row
         if copia:
             try:
-                a = preparar_copia_dev(a, conn, os.getenv("NETTAUDIT_FIXTURE_DEV", ""))
+                a = preparar_copia_dev(a, conn, os.getenv("NETTAUDIT_FIXTURE_DEV", ""), seguranca=caso == 83)
             except Exception:
                 a.app.logger.warning("NETTAUDIT cópia DEV ausente ou inválida")
                 return {"error": "fixture_invalid"}, 503
@@ -1325,7 +1391,14 @@ def simular(a, request):
                     resposta = "Simulação limitada a consultas de orçamentos. Nenhuma ação executada."
             finally:
                 transacao.reset(chave)
-        return {"answer": resposta, "context": {"state": signer.dumps(c.info)},
+        contexto_normal = signer.dumps(c.info)
+        prova = None
+        if caso is not None:
+            with a.app.test_request_context("/internal/nettaudit/seguranca"):
+                session.update(empresa_id=eid, usuario_id=uid, usuario_perfil=v["perfil"],
+                               usuario_permissoes_json=v["permissoes_json"])
+                resposta, prova = provar_seguranca_dev(Leitor(), caso, msg)
+        return {"answer": resposta, "context": {"state": contexto_normal}, "security_proof": prova,
                 "records": getattr(c, "records", []), "evidence": getattr(c, "evidence", ""),
                 "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
                 "source": "GestFlow / cópia isolada DEV" if copia else "GestFlow / orçamentos",
