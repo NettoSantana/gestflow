@@ -1,6 +1,6 @@
 # Caminho: apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-15 16:49:23 (America/Bahia)
-# Motivo: Consultas de orçamento por texto, memória contextual e paginação.
+# Último recode: 2026-12-15 18:02:00 (America/Bahia)
+# Motivo: Corrigir memória contextual e navegação por texto exclusivamente no módulo Orçamentos, com saída global pelo MENU.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -258,113 +258,223 @@ class Contexto:
             raise PermissionError
 
     def consulta_orcamento_texto(self, t, m):
-        # Consultas somente leitura; nenhuma aprovação ou envio por número.
-        q = dict(self.info.get("consulta", {})) if m == "orc_consulta" else {}
-        if t in ("0", "voltar", "menu", "cancelar", "continuar"):
-            if m == "orc_consulta" and t == "continuar":
-                self.salvar({})
-                return self.a._wa_orcamento_receber(self.conn, self.tel, "continuar", "text")
+        # Consultas somente leitura, vinculadas à empresa e ao WhatsApp autenticado.
+        q = dict(self.info.get("consulta") or {}) if m == "orc_consulta" else {}
+        etapa = (self.estado[1].get("etapas") or {}).get("orcamentos")
+        if t in ("continuar", "continuar rascunho"):
+            if not etapa:
+                return "Não existe rascunho de orçamento ativo. Nenhum PDF foi enviado."
+            self.salvar({})
+            return self.a._wa_orcamento_receber(self.conn, self.tel, "continuar", "text")
+        if t in ("0", "voltar", "menu", "cancelar"):
             return None
         if re.search(r"\b(?:criar|novo|nova|editar|excluir|enviar|aprovar|confirmar|gerador|calcular|duplicar|transformar)\b", t):
-            return "Envie MENU para escolher outra operação. Nenhum registro foi alterado." if m == "orc_consulta" else None
-        explicita = bool(re.search(r"\b(?:orcamentos?|propostas?)\b", t) and re.search(
-            r"\b(?:mostr\w*|list\w*|consult\w*|ver|proc\w*|qual|quant\w*|valor|total|ultimo|detalhes)\b", t))
-        if m != "orc_consulta" and not explicita:
+            return None
+        status_config = self.a.listar_status_orcamento_configurados(self.eid)
+        cod_cancelados = {norm(str(x.get("codigo", ""))) for x in status_config
+                          if "cancel" in norm(str(x.get("codigo", "")) + " " + str(x.get("nome", "")))}
+        cod_aprovados = {norm(str(x.get("codigo", ""))) for x in status_config
+                         if "aprov" in norm(str(x.get("codigo", "")) + " " + str(x.get("nome", "")))}
+        cod_pendentes = {norm(str(x.get("codigo", ""))) for x in status_config
+                         if not x.get("final") and norm(str(x.get("codigo", ""))) not in cod_cancelados}
+        campo = None
+        if re.search(r"\b(?:condicao|forma|pagamento)\b", t):
+            campo = "forma_pagamento"
+        elif re.search(r"\bprazo\b", t):
+            campo = "prazo_entrega"
+        elif re.search(r"\bvalidade\b", t):
+            campo = "validade"
+        elif re.search(r"\b(?:valor|preco)\b", t) and not re.search(r"\b(?:total|quanto|quantos|quantas)\b", t):
+            campo = "valor_total"
+        elif re.search(r"\b(?:status|situacao)\b", t):
+            campo = "status"
+        elif re.search(r"\b(?:escopo|descricao)\b", t):
+            campo = "observacoes"
+        explicita = bool(re.search(r"\b(?:orcamento|orcamentos|proposta|propostas)\b", t)
+                         and re.search(r"\b(?:mostr|list|consult|ver|procur|qual|quant|valor|total|ultimo|detalh)\w*", t))
+        contexto = m == "orc_consulta"
+        if not contexto and not explicita:
             return None
         self.exigir("orcamentos")
         rows = [dict(r) for r in self.conn.execute(
-            "SELECT id,numero,cliente,status,valor_total,data,observacoes,forma_pagamento,prazo_entrega,validade FROM orcamentos WHERE empresa_id=? ORDER BY id DESC",
-            (self.eid,))]
-        def dinheiro(v):
+            """SELECT id,numero,cliente,status,valor_total,data,observacoes,
+                      forma_pagamento,prazo_entrega,validade,criado_em
+               FROM orcamentos WHERE empresa_id=?
+               ORDER BY COALESCE(criado_em,'') DESC,id DESC""", (self.eid,))]
+        por_id = {r["id"]: r for r in rows}
+        def moeda(v):
             return "R$ " + self.a._formatar_decimal_brl(self.a._decimal_moeda(v))
-        def mostrar(r, detalhes=False):
-            msg = f"*{r['numero']}*\nCliente: {r['cliente']}\nData: {r['data']}\nStatus: {r['status']}\nValor: {dinheiro(r['valor_total'])}"
-            if detalhes:
-                msg += f"\nPagamento: {r['forma_pagamento']}\nPrazo: {r['prazo_entrega']}\nValidade: {r['validade']}\nEscopo: {str(r['observacoes'] or '')[:1800]}"
-            return msg + "\nDETALHES — Ver escopo\nLISTA — Voltar aos resultados\n0 — Menu"
-        def guardar():
+        def status_codigo(r):
+            st = norm(str(r.get("status") or ""))
+            item = next((x for x in status_config if st in (
+                norm(str(x.get("codigo", ""))), norm(str(x.get("nome", ""))))), None)
+            return norm(str(item["codigo"])) if item else st
+        def status_nome(r):
+            st = status_codigo(r)
+            item = next((x for x in status_config if st == norm(str(x.get("codigo", "")))), None)
+            return str(item["nome"]) if item else str(r.get("status") or "Não informado")
+        def salvar():
             self.salvar({"m": "orc_consulta", "consulta": q})
-        selecionado = next((r for r in rows if r["id"] == q.get("id")), None)
-        if selecionado and (t in ("detalhes", "valor", "e o anterior", "anterior") or re.search(r"\b(?:desse|deste|selecionado)\b", t)):
-            if t in ("e o anterior", "anterior"):
-                ids = q.get("ids", [])
-                pos = ids.index(selecionado["id"]) if selecionado["id"] in ids else -1
-                if pos < 0 or pos + 1 >= len(ids):
-                    return "Não há orçamento anterior nesta consulta."
-                selecionado = next((r for r in rows if r["id"] == ids[pos+1]), None)
-                if not selecionado:
-                    return "Registro indisponível. Envie LISTA."
-                q["id"] = selecionado["id"]
-                guardar()
-            return mostrar(selecionado, "detalhes" in t)
-        if re.fullmatch(r"[1-9]", t) and q.get("pagina_ids"):
-            pos = int(t)-1
-            if pos >= len(q["pagina_ids"]):
+        ids = q.get("ids", []) if isinstance(q.get("ids"), list) else []
+        selecionado = por_id.get(q.get("id")) or (por_id.get(ids[0]) if len(ids) == 1 else None)
+        if selecionado and not q.get("id"):
+            q["id"] = selecionado["id"]
+        if selecionado and (t in ("detalhes", "ver detalhes", "detalhes do orçamento") or
+                            re.search(r"\b(?:detalhes|escopo)\b.*\b(?:selecionado|desse|deste)\b", t)):
+            partes = [
+                f"*{selecionado.get('numero')}*",
+                f"Cliente: {selecionado.get('cliente') or 'Não informado'}",
+                f"Data: {selecionado.get('data') or 'Não informada'}",
+                f"Status: {status_nome(selecionado)}",
+                f"Valor: {moeda(selecionado.get('valor_total'))}",
+                f"Pagamento: {selecionado.get('forma_pagamento') or 'Não informado'}",
+                f"Prazo: {selecionado.get('prazo_entrega') or 'Não informado'}",
+                f"Validade: {selecionado.get('validade') or 'Não informada'}",
+                "Escopo:\n" + str(selecionado.get("observacoes") or "Não informado.")[:3000],
+            ]
+            salvar()
+            return "\n".join(partes)
+        if campo and selecionado and (not explicita or re.search(r"\b(?:selecionado|desse|deste)\b", t)):
+            valor = selecionado.get(campo)
+            if campo == "status":
+                valor = status_nome(selecionado)
+            elif campo == "valor_total":
+                valor = moeda(valor)
+            elif campo == "observacoes":
+                valor = str(valor or "Escopo não informado.")[:3000]
+            if not valor:
+                valor = "Esse campo não está preenchido no cadastro."
+            salvar()
+            return f"{selecionado.get('numero')} — {campo.replace('_', ' ').title()}: {valor}"
+        if re.search(r"\b(?:e )?o anterior\b", t) and ids:
+            atual = q.get("id") or ids[0]
+            pos = ids.index(atual) if atual in ids else -1
+            if pos < 0 or pos + 1 >= len(ids) or ids[pos + 1] not in por_id:
+                return "Não há orçamento anterior nesta consulta."
+            selecionado = por_id[ids[pos + 1]]
+            q["id"] = selecionado["id"]
+            salvar()
+            return (f"*{selecionado.get('numero')}*\nCliente: {selecionado.get('cliente')}\n"
+                    f"Status: {status_nome(selecionado)}\nValor: {moeda(selecionado.get('valor_total'))}")
+        lista = t in ("lista", "resultados", "mostrar resultados", "listar resultados") or bool(
+            re.search(r"\bresultados dessa consulta\b|\b(?:lista|listar|mostra|mostrar)\b.*\bresultados\b", t))
+        proxima = t in ("proxima", "proxima pagina", "mais resultados")
+        pagina_anterior = t in ("pagina anterior", "voltar pagina")
+        ultimo_contextual = bool(re.search(r"\bultimo\b.*\b(?:dessa|desta) empresa\b", t))
+        total = bool(re.search(r"\b(?:total|quanto tenho|quantos|quantas)\b", t))
+        sem_cancelados = "sem cancelados" in t
+        if contexto and re.fullmatch(r"[1-8]", t) and q.get("pagina_ids"):
+            pos = int(t) - 1
+            if pos >= len(q["pagina_ids"]) or q["pagina_ids"][pos] not in por_id:
                 return "Escolha um número apresentado na lista."
-            r = next((r for r in rows if r["id"] == q["pagina_ids"][pos]), None)
-            if not r:
-                return "Registro indisponível. Envie LISTA."
-            q["id"] = r["id"]
-            guardar()
-            return mostrar(r)
-        if t in ("lista", "proxima", "pagina anterior") and q.get("ids") is not None:
-            ids = q["ids"]
-            por_id = {r["id"]:r for r in rows}
-            encontrados = [por_id[x] for x in ids if x in por_id]
-            pagina = max(0, q.get("pagina", 0) + (1 if t == "proxima" else -1 if t == "pagina anterior" else 0))
+            selecionado = por_id[q["pagina_ids"][pos]]
+            q["id"] = selecionado["id"]
+            salvar()
+            return (f"*{selecionado.get('numero')}*\nCliente: {selecionado.get('cliente')}\n"
+                    f"Status: {status_nome(selecionado)}\nValor: {moeda(selecionado.get('valor_total'))}")
+        if (lista or proxima or pagina_anterior) and ids:
+            encontrados = [por_id[i] for i in ids if i in por_id]
+            pagina = max(0, int(q.get("pagina", 0)) + (1 if proxima else -1 if pagina_anterior else 0))
+        elif contexto and q and (ultimo_contextual or total or sem_cancelados):
+            encontrados = [por_id[i] for i in ids if i in por_id]
+            pagina = int(q.get("pagina", 0))
+            if ultimo_contextual:
+                encontrados = [r for r in encontrados if not q.get("cliente") or
+                               norm(str(r.get("cliente") or "")) == norm(str(q["cliente"]))]
+                if not encontrados:
+                    return "Não encontrei orçamento para a empresa da consulta anterior."
+                selecionado = encontrados[0]
+                q["id"] = selecionado["id"]
+                salvar()
+                return (f"*{selecionado.get('numero')}*\nCliente: {selecionado.get('cliente')}\n"
+                        f"Status: {status_nome(selecionado)}\nValor: {moeda(selecionado.get('valor_total'))}")
         else:
-            if re.search(r"\b(?:aprovados?|pendentes?)\b", t):
-                return "Qual status deseja consultar? " + ", ".join(str(e["nome"]) for e in self.a.listar_status_orcamento_configurados(self.eid)) + "."
             numero = re.search(r"\b(?:orc-\d{4}-\d+|\d{3,10})\b", t)
             cliente = ""
-            if not numero:
-                match = re.search(r"\b(?:da|do|de|para|na|no)\s+(.+)$", t)
-                if match:
-                    cliente = re.sub(r"\s+(?:deste mes|desse mes|este mes)$", "", match[1]).strip()
-                    if cliente in ("cliente inexistente",):
-                        cliente = match[1]
-                elif not explicita and t not in ("todos", "todas"):
+            if not numero and t not in ("todos", "todas"):
+                m_cliente = re.search(r"\b(?:da|do|de|para|na|no|cliente)\s+(.+)$", t)
+                if m_cliente:
+                    cliente = re.sub(
+                        r"\s+(?:deste mes|desse mes|este mes|sem cancelados|aprovados?|pendentes?|cancelados?)$",
+                        "", m_cliente.group(1)).strip()
+                elif contexto and not explicita and not campo:
                     cliente = t
-            status = ""
-            for e in self.a.listar_status_orcamento_configurados(self.eid):
-                nome = norm(str(e["nome"]))
-                if re.search(r"\b" + re.escape(nome) + r"s?\b", t):
-                    status = str(e["codigo"])
-                    break
+            if re.search(r"\baprovad", t):
+                status_filtro = cod_aprovados
+            elif re.search(r"\bpendente", t):
+                status_filtro = cod_pendentes
+            elif re.search(r"\bcancelad", t):
+                status_filtro = cod_cancelados
+            else:
+                status_filtro = {
+                    norm(str(x.get("codigo", ""))) for x in status_config
+                    if x.get("nome") and re.search(r"\b" + re.escape(norm(str(x["nome"]))) + r"s?\b", t)
+                }
+            if re.search(r"\baprovad", t) and not status_filtro:
+                return "Não há status de aprovação configurado. Disponíveis: " + ", ".join(
+                    str(x.get("nome")) for x in status_config) + "."
+            if re.search(r"\bpendente", t) and not status_filtro:
+                return "Não há status pendente configurado. Disponíveis: " + ", ".join(
+                    str(x.get("nome")) for x in status_config) + "."
             mes = bool(re.search(r"\b(?:deste|desse|este|nesse|neste) mes\b", t))
-            encontrados = [r for r in rows if
-                (not numero or norm(str(r["numero"])) == numero[0] or norm(str(r["numero"])).split("-")[-1].lstrip("0") == numero[0].lstrip("0"))
-                and (not cliente or cliente in norm(str(r["cliente"])))
-                and (not status or norm(str(r["status"])) == norm(status))
-                and (not mes or str(r["data"]).startswith(self.a.hoje_empresa().isoformat()[:7]))]
+            filtros = {"cliente": cliente, "status_codes": sorted(status_filtro),
+                       "mes": mes, "numero": numero[0] if numero else ""}
+            if contexto and not explicita and q:
+                filtros = {k: q.get(k, v) for k, v in filtros.items()}
+            encontrados = []
+            for row in rows:
+                st = status_codigo(row)
+                num_ok = not filtros["numero"] or norm(str(row.get("numero") or "")) == filtros["numero"] or (
+                    norm(str(row.get("numero") or "")).split("-")[-1].lstrip("0")
+                    == filtros["numero"].split("-")[-1].lstrip("0"))
+                cli_ok = not filtros["cliente"] or norm(str(row.get("cliente") or "")).find(
+                    norm(filtros["cliente"])) >= 0
+                st_ok = not filtros["status_codes"] or st in filtros["status_codes"]
+                mes_ok = not filtros["mes"] or str(row.get("data") or "").startswith(
+                    self.a.hoje_empresa().strftime("%Y-%m"))
+                if num_ok and cli_ok and st_ok and mes_ok:
+                    encontrados.append(row)
             pagina = 0
-            q = {"ids":[r["id"] for r in encontrados], "pagina":0}
+            q = {"ids": [r["id"] for r in encontrados], "pagina": 0, **filtros}
             if not encontrados:
-                guardar()
-                return "Nenhum orçamento encontrado para esta consulta."
+                salvar()
+                return "Nenhum orçamento encontrado para esses filtros."
             if numero or re.search(r"\bultim[oa]\b", t):
-                if len(encontrados) == 1 or not numero:
-                    r = encontrados[0]
-                    q["id"] = r["id"]
-                    guardar()
-                    return mostrar(r, "detalhes" in t)
-            if re.search(r"\b(?:total|quanto|quantos|quantas)\b", t):
-                from decimal import Decimal
-                total = sum((self.a._decimal_moeda(r["valor_total"]) for r in encontrados), Decimal(0))
-                cancelados = sum((self.a._decimal_moeda(r["valor_total"]) for r in encontrados if norm(str(r["status"])) == "cancelado"), Decimal(0))
-                guardar()
-                return f"{len(encontrados)} orçamento(s)\nTotal geral: {dinheiro(total)}\nCancelados: {dinheiro(cancelados)}\nTotal sem cancelados: {dinheiro(total-cancelados)}\nEnvie LISTA para ver registros."
-        pagina = min(pagina, max(0, (len(encontrados)-1)//8))
-        itens = encontrados[pagina*8:pagina*8+8]
+                selecionado = encontrados[0]
+                q["id"] = selecionado["id"]
+                salvar()
+                if re.search(r"\b(?:valor|preco)\b", t) and not total:
+                    return f"Valor do último orçamento {selecionado.get('numero')}: {moeda(selecionado.get('valor_total'))}"
+                return (f"*{selecionado.get('numero')}*\nCliente: {selecionado.get('cliente')}\n"
+                        f"Status: {status_nome(selecionado)}\nValor: {moeda(selecionado.get('valor_total'))}")
+        if sem_cancelados:
+            encontrados = [r for r in encontrados if status_codigo(r) not in cod_cancelados]
+        if total:
+            from decimal import Decimal
+            soma = sum((self.a._decimal_moeda(r.get("valor_total")) for r in encontrados), Decimal("0"))
+            cancelados = sum((self.a._decimal_moeda(r.get("valor_total")) for r in encontrados
+                              if status_codigo(r) in cod_cancelados), Decimal("0"))
+            q["ids"] = [r["id"] for r in encontrados]
+            salvar()
+            return (f"{len(encontrados)} orçamento(s)\n" +
+                    (f"Total sem cancelados: {moeda(soma)}" if sem_cancelados else
+                     f"Total geral: {moeda(soma)}\nTotal cancelado: {moeda(cancelados)}\n"
+                     f"Total sem cancelados: {moeda(soma - cancelados)}") +
+                    "\nEnvie LISTA para visualizar os registros.")
+        pagina = min(max(0, pagina), max(0, (len(encontrados) - 1) // 8))
+        itens = encontrados[pagina * 8:pagina * 8 + 8]
         q.update(pagina=pagina, pagina_ids=[r["id"] for r in itens])
         q.pop("id", None)
-        guardar()
-        self.a.app.logger.info("WA consulta orcamentos quantidade=%s pagina=%s", len(encontrados), pagina+1)
-        return (f"*Orçamentos — {len(encontrados)} registro(s)*\n" + "\n".join(
-            f"{i} — {r['numero']} • {r['cliente']} • {r['data']} • {r['status']} • {dinheiro(r['valor_total'])}"
-            for i,r in enumerate(itens,1)) + f"\nPágina {pagina+1}/{max(1,(len(encontrados)+7)//8)}"
-            + ("\nPROXIMA — Mais resultados" if (pagina+1)*8 < len(encontrados) else "")
-            + ("\nPAGINA ANTERIOR — Voltar página" if pagina else "") + "\n0 — Menu")
+        salvar()
+        self.a.app.logger.info("WA consulta orcamentos empresa=%s quantidade=%s pagina=%s",
+                               self.eid, len(encontrados), pagina + 1)
+        return (f"*Orçamentos — {len(encontrados)} registro(s)\n" +
+                "\n".join(f"{i} — {r.get('numero')} • {r.get('cliente')} • {r.get('data')} • "
+                          f"{status_nome(r)} • {moeda(r.get('valor_total'))}"
+                          for i, r in enumerate(itens, 1)) +
+                f"\nPágina {pagina + 1}/{max(1, (len(encontrados) + 7) // 8)}" +
+                ("\nPROXIMA — Mais resultados" if (pagina + 1) * 8 < len(encontrados) else "") +
+                ("\nPAGINA ANTERIOR — Voltar página" if pagina else "") + "\n0 — Menu")
 
     def consultar_os(self, status="", cliente=""):
         self.exigir("ordens_servico")
@@ -601,6 +711,9 @@ class Contexto:
         anexo = tipo in ("image", "document")
         if tipo not in ("text", "audio", "image", "document"):
             return "Use texto, áudio, foto ou PDF de até 4 MB.", None
+        if tipo == "text" and t in ("menu", "menu principal", "voltar ao menu", "inicio"):
+            self.salvar({"m": "menu"})
+            return MENU, None
         if tipo != "text" and (
             re.match(r"^(?:confirm|apro[vb]|cancel|enviar|gerar orcamento$)", t) or t.isdigit()
         ):
@@ -698,7 +811,7 @@ class Contexto:
                     msg = "*Orçamentos*\n" + "\n".join(
                         f"{r['numero']} • {r['cliente']} • {r['status']} • R$ {r['valor_total']}" for r in encontrados[:15])
                     return msg + "\nMostrando até 15 registros." + ("\nEnvie CONTINUAR para retomar o rascunho." if "orcamentos" in ctx["etapas"] else ""), None
-            if m in ("orc_menu", "orc_consulta") and t in ("0", "voltar", "menu", "cancelar"):
+            if m in ("orc_menu", "orc_consulta") and t in ("0", "voltar", "cancelar"):
                 self.salvar({"m": "menu"})
                 return MENU, None
             if not ctx["etapas"] and ((m == "menu" and t == "1") or t in ("orcamentos", "menu orcamentos")):
@@ -708,9 +821,14 @@ class Contexto:
             if m == "orc_menu" and t == "2":
                 self.salvar({"m": "orc_consulta"})
                 return "Informe o cliente, número do orçamento ou TODOS.\n0 — Voltar", None
-            if m == "orc_menu" and t in ("1", "5"):
+            if m == "orc_menu" and t == "1":
                 self.salvar({})
-                return a._wa_orcamento_receber(self.conn, self.tel, "novo orçamento" if t == "1" else "continuar", "text"), None
+                return a._wa_orcamento_receber(self.conn, self.tel, "novo orçamento", "text"), None
+            if m == "orc_menu" and t == "5":
+                if not ctx["etapas"].get("orcamentos"):
+                    return "Não existe rascunho de orçamento ativo. Nenhum PDF foi enviado.", None
+                self.salvar({})
+                return a._wa_orcamento_receber(self.conn, self.tel, "continuar", "text"), None
             if m == "orc_menu":
                 return MENU_ORCAMENTO, None
             if m == "orc_consulta":
