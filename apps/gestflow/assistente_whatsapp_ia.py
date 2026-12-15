@@ -372,6 +372,8 @@ class Contexto:
             salvar()
             return (f"*{selecionado.get('numero')}*\nCliente: {selecionado.get('cliente')}\n"
                     f"Status: {status_nome(selecionado)}\nValor: {moeda(selecionado.get('valor_total'))}")
+        if lista and not ids:
+            return "Ainda não há uma consulta anterior. Informe o cliente ou número do orçamento."
         if (lista or proxima or pagina_anterior) and ids:
             encontrados = [por_id[i] for i in ids if i in por_id]
             pagina = max(0, int(q.get("pagina", 0)) + (1 if proxima else -1 if pagina_anterior else 0))
@@ -419,7 +421,7 @@ class Contexto:
             mes = bool(re.search(r"\b(?:deste|desse|este|nesse|neste) mes\b", t))
             filtros = {"cliente": cliente, "status_codes": sorted(status_filtro),
                        "mes": mes, "numero": numero[0] if numero else ""}
-            if contexto and not explicita and q:
+            if contexto and not explicita and q and (lista or proxima or pagina_anterior or total or sem_cancelados or ultimo_contextual):
                 filtros = {k: q.get(k, v) for k, v in filtros.items()}
             encontrados = []
             for row in rows:
