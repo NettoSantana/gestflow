@@ -1,6 +1,6 @@
 # Caminho: apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-15 (America/Bahia)
-# Motivo: Separar menu de OS, consulta e seleção de técnicos no WhatsApp.
+# Último recode: 2026-12-15 16:49:23 (America/Bahia)
+# Motivo: Restaurar orçamento global independente do Gerador, preservando os demais fluxos da MAIN.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -132,6 +132,12 @@ MENU_OS = """*Ordens de serviço*
 6 — Enviar fotos
 7 — Gerar PDF
 0 — Menu principal"""
+
+MENU_ORCAMENTO = """*GestFlow — Orçamentos*
+1 — Criar orçamento
+2 — Consultar orçamentos
+5 — Continuar rascunho
+0 — Voltar"""
 
 AJUDA = {
     "gerador": "Descreva o serviço, cliente, equipe, materiais e condições. Pode enviar áudio.",
@@ -563,6 +569,59 @@ class Contexto:
             if not api:
                 return "IA indisponível. Seu rascunho foi preservado.", None
             return self.migrar_gerador(texto)
+        if tipo in ("text", "audio") and m in ("", "menu", "orc_menu", "orc_consulta") and "financeiro" not in ctx["etapas"]:
+            consulta = re.fullmatch(r"(?:listar|mostrar|consultar|ver) (?:os )?orcamentos(?: (?:da|do|de|para) (.+))?", t)
+            if consulta or (m == "orc_consulta" and t not in ("0", "voltar", "menu", "cancelar")):
+                self.exigir("orcamentos")
+                busca = (consulta.group(1) or "") if consulta else ("" if t == "todos" else t)
+                rows = self.conn.execute(
+                    "SELECT numero,cliente,status,valor_total FROM orcamentos WHERE empresa_id=? ORDER BY id DESC",
+                    (self.eid,),
+                ).fetchall()
+                encontrados = [r for r in rows if not busca or busca in norm(str(r["cliente"] or "")) or busca in norm(str(r["numero"] or ""))]
+                if not encontrados:
+                    return "Nenhum orçamento encontrado. Informe outro cliente ou número.", None
+                msg = "*Orçamentos*\n" + "\n".join(
+                    f"{r['numero']} • {r['cliente']} • {r['status']} • R$ {r['valor_total']}" for r in encontrados[:15])
+                return msg + "\nMostrando até 15 registros." + ("\nEnvie CONTINUAR para retomar o rascunho." if "orcamentos" in ctx["etapas"] else ""), None
+            if m in ("orc_menu", "orc_consulta") and t in ("0", "voltar", "menu", "cancelar"):
+                self.salvar({"m": "menu"})
+                return MENU, None
+            if not ctx["etapas"] and ((m == "menu" and t == "1") or t in ("orcamentos", "menu orcamentos")):
+                self.exigir("orcamentos")
+                self.salvar({"m": "orc_menu"})
+                return MENU_ORCAMENTO, None
+            if m == "orc_menu" and t == "2":
+                self.salvar({"m": "orc_consulta"})
+                return "Informe o cliente, número do orçamento ou TODOS.\n0 — Voltar", None
+            if m == "orc_menu" and t in ("1", "5"):
+                self.salvar({})
+                return a._wa_orcamento_receber(self.conn, self.tel, "novo orçamento" if t == "1" else "continuar", "text"), None
+            if m == "orc_menu":
+                return MENU_ORCAMENTO, None
+            if m == "orc_consulta":
+                return "Informe o cliente, número ou TODOS.\n0 — Voltar", None
+            if "orcamentos" in ctx["etapas"] and tipo == "text":
+                self.travar()
+                if m == "menu":
+                    self.salvar({})
+                return a._wa_orcamento_receber(self.conn, self.tel, texto, "text"), None
+            pedido_global = re.search(r"\b(?:orcamento|proposta)\b", t) and not re.search(
+                r"\b(?:gerador|orcamentista|composicao de custos|calcul\w*|simul\w*)\b", t)
+            if not ctx["etapas"] and pedido_global and re.search(r"\b(?:novo|nova|criar|crie|elabor\w*|faz\w*|faca|mont\w*|prepar\w*)\b", t):
+                self.exigir("orcamentos", "criar")
+                if api and t not in ("novo orcamento", "criar orcamento", "nova proposta"):
+                    campos = a._wa_audio_interpretar(texto, ctx, api)
+                    alvo = campos.pop("modulo", "")
+                    if alvo == "orcamentos" and any(campos.get(k) for k in ("cliente", "escopo", "valor", "pagamento", "prazo", "validade")):
+                        self.travar()
+                        if m == "menu":
+                            self.salvar({})
+                        return a._wa_orcamento_receber(self.conn, self.tel, "", "audio", campos_audio=campos), None
+                self.travar()
+                if m == "menu":
+                    self.salvar({})
+                return a._wa_orcamento_receber(self.conn, self.tel, "novo orçamento", "text"), None
         if not m and t in {norm(v) for v in COMANDOS.values()}:
             return "Não há prévia pendente para esta confirmação. Envie MENU.", None
         if m and t in ("cancelar", "descartar", "cancelar rascunho"):
@@ -687,7 +746,7 @@ class Contexto:
                 ):
                     return financeiro.consulta(self, t), None
                 if re.search(
-                    r"\b(?:gerador|escopo|orcamentista|composicao de custos|elabor\w* (?:um )?orcamento|simul\w* (?:um )?orcamento)\b",
+                    r"\b(?:gerador|orcamentista|composicao de custos|calcul\w* (?:um )?orcamento|simul\w* (?:um )?orcamento)\b",
                     t,
                 ):
                     m = "gerador"
