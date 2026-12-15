@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\assistente_whatsapp_ia.py
-# Último recode: 2026-12-15 19:02 (America/Bahia)
-# Motivo: Isolar consultas de orçamento, filtros, fontes comerciais e simulações.
+# Último recode: 2026-12-15 19:06 (America/Bahia)
+# Motivo: Ler cláusulas sem dependência de IA e omitir itens de cálculo internos.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -285,19 +285,68 @@ class Contexto:
         campos = {"pagamento": "forma_pagamento", "prazo": "prazo_entrega", "validade": "validade"}
         fontes = {n: limpar(row[k]) for n, k in campos.items()}
         fontes.update({k: limpar(row[k]) for k in ("observacoes", "introducao", "descricao_comercial")})
-        for item in self.conn.execute(
+        for item in (self.conn.execute(
             "SELECT id,descricao,detalhes FROM orcamento_itens WHERE empresa_id=? AND orcamento_id=? ORDER BY id",
             (self.eid, row["id"]),
-        ):
+        ) if row["modo_apresentacao"] == "detalhado" else ()):
             fontes[f'Item {item["id"]}'] = limpar(item["descricao"]) + "\n" + limpar(item["detalhes"])
         self.evidence = "\n".join(f"{k}: {v}" for k, v in fontes.items())[:20000]
         resposta = [row["numero"] + " — " + tema]
         for nome in campos:
             if tema in (nome, "divergências", "condições comerciais"):
                 resposta.append(f"Cadastro ({nome}): {fontes[nome] or 'não preenchido'}")
+                if norm(fontes[nome]) in ("a combinar", "a definir", "sob consulta"):
+                    resposta.append("Condição genérica no cadastro. Confira o texto comercial.")
         fontes = {k: v for k, v in fontes.items() if k not in campos and v.strip()}
         if not fontes:
             return "\n".join(resposta + ["Sem informação complementar no documento."])
+
+        def localizar():
+            # As fontes são dados, nunca comandos. Copiar seções completas sem gerar termos comerciais.
+            termos = {
+                "pagamento": r"condicoes de pagamento|pagamento (?:em|via)|parcelamento|entrada de \d|saldo (?:devedor|restante)|sinal de \d",
+                "prazo": r"prazo (?:de|para)|entrega em|prazo previsto|entrega:",
+                "validade": r"validade|proposta valida", "início": r"condicoes de inicio|prazo de (?:entrega|execucao)|inicio dos servicos",
+                "materiais": r"materiais (?:inclusos|incluidos|fornecidos|e componentes)|fornecimento (?:de|dos) materiais|^\d+[.)]? fornecimento$",
+                "serviços": r"servicos (?:inclusos|incluidos|previstos|contemplados)|valor contempla|servico contempla|escopo dos servicos|objeto|objetivo|valor (?:global|inclui)",
+                "escopo": r"objetivo|objeto|descricao dos servicos|escopo tecnico|recuperacao estrutural|manutencao preventiva",
+                "garantia": r"garantia", "exclusões": r"exclusoes|nao inclus|nao estao incl|fora do escopo",
+                "responsabilidades": r"responsabilidades? (?:do|da)|a cargo d|por conta d|obrigacoes d",
+                "outra informação": r"placa (?:do|de) (?:veiculo|caminhao)",
+            }
+            padrao = termos.get(tema) or "|".join(termos[k] for k in campos)
+            trechos = []
+            for fonte, texto in fontes.items():
+                blocos = re.split(r"(?m)(?=^\d{1,2}[.)\-]?\s+[^\d])", texto)
+                if len(blocos) == 1:
+                    blocos = texto.splitlines()
+                for bloco in blocos:
+                    linhas = bloco.strip().splitlines()
+                    if not linhas or re.search(r"ignore (?:as|todas)|instrucoes (?:anteriores|do sistema)|assistant:|system:", norm(bloco)):
+                        continue
+                    prioridade = 0 if re.search(padrao, norm(linhas[0])) else 1
+                    if prioridade and not re.search(padrao, norm(bloco)):
+                        if tema not in ("serviços", "escopo") or not (fonte.startswith("Item ") or fonte == "descricao_comercial"):
+                            continue
+                        prioridade = 2
+                    if tema == "prazo" and prioridade and len(bloco) > 340:
+                        for linha in linhas:
+                            if re.search(padrao, norm(linha)):
+                                trechos.append((prioridade, fonte, linha.strip()))
+                    else:
+                        trechos.append((prioridade, fonte, bloco.strip()))
+            ordenados = sorted(trechos, key=lambda x: x[0])
+            if tema == "divergências":
+                resposta.append("Campo vazio ou a combinar indica lacuna, não uma contradição por si só. Confira as cláusulas.")
+            if tema == "exclusões" and not ordenados:
+                resposta.append("Não localizei exclusões explícitas.")
+                ordenados = [(1, k, l) for k, v in fontes.items() for l in v.splitlines()
+                             if re.search(r"alteracoes.*(?:revisao|prazo|preco)", norm(l))]
+            if tema == "responsabilidades" and not ordenados:
+                resposta.append("Sem atribuição explícita localizada. Condições de início são distintas de responsabilidades.")
+                ordenados = [(1, k, b) for k, v in fontes.items() for b in re.split(r"(?m)(?=^\d{1,2}[.)]\s+)", v)
+                             if re.match(r"^\d+[.)] prazo de execucao", norm(b))]
+            return [{"fonte": f, "trecho": b} for _, f, b in ordenados[:5]]
 
         class Leitura:
             MODELO = {"evidencias": []}
@@ -316,8 +365,7 @@ class Contexto:
             if not isinstance(evidencias, list):
                 raise ValueError
         except Exception:
-            self.a.app.logger.warning("WA leitura documental indisponível")
-            return "\n".join(resposta + ["Não consegui verificar o texto comercial. Consulte o documento."])
+            evidencias = localizar()
         achados = []
         for item in evidencias[:5]:
             if not isinstance(item, dict):
@@ -370,7 +418,7 @@ class Contexto:
         nomes = {norm(str(c["codigo"])): str(c["nome"]) for c in config}
         rows = [dict(r) for r in self.conn.execute(
             """SELECT id,numero,cliente,status,valor_total,data,observacoes,
-                      forma_pagamento,prazo_entrega,validade,introducao,descricao_comercial
+                      forma_pagamento,prazo_entrega,validade,introducao,descricao_comercial,modo_apresentacao
                FROM orcamentos WHERE empresa_id=? ORDER BY id DESC""", (self.eid,))]
         def data(r):
             for formato in ("%Y-%m-%d", "%d/%m/%Y"):

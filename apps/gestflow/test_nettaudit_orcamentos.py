@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\test_nettaudit_orcamentos.py
-# Último recode: 2026-12-15 19:02 (America/Bahia)
-# Motivo: Testar consultas em SQLite isolado e simulação sem envio.
+# Último recode: 2026-12-15 19:06 (America/Bahia)
+# Motivo: Validar proteção SQLite e leitura comercial sem IA.
 import importlib.util
 import sqlite3
 import sys
@@ -34,7 +34,7 @@ def piloto(tmp_path, monkeypatch):
     INSERT INTO whatsapp_vinculos VALUES(2,1,1,NULL);
     CREATE TABLE orcamento_itens(id,empresa_id,orcamento_id,descricao,detalhes);
     CREATE TABLE orcamentos(id,empresa_id,numero,cliente,status,valor_total,data,observacoes,
-       forma_pagamento DEFAULT '',prazo_entrega DEFAULT '',validade DEFAULT '',introducao,descricao_comercial);
+       forma_pagamento DEFAULT '',prazo_entrega DEFAULT '',validade DEFAULT '',introducao,descricao_comercial,modo_apresentacao TEXT DEFAULT 'agrupado');
     INSERT INTO orcamentos(id,empresa_id,numero,cliente,status,valor_total,data,observacoes) VALUES
     (1,1,'ORC-2026-0001','Alfa','aberto','1,11','2026-12-01','<b>Entrada de 10%</b>'),
     (2,1,'ORC-2026-0002','Alfa','cancelado','2,22','2026-11-10',''),
@@ -100,3 +100,16 @@ def test_documento(piloto):
                                              for t in ("Entrada de 10%", "Entrada de 99%")]}
     r = enviar("Qual a entrada do orçamento 0001?")
     assert "10%" in r and "99%" not in r and "<" not in r
+
+
+def test_extracao_sem_ia(piloto):
+    enviar, db, motor, a = piloto
+    db.execute("INSERT INTO orcamento_itens VALUES(1,1,1,'Entrada interna','segredo')")
+    db.commit()
+    def checar(conn, *args):
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("DELETE FROM orcamentos")
+        return True
+    a._wa_vinculo_identidade = checar
+    r = enviar("Qual a entrada do orçamento 0001?")
+    assert "10%" in r and "segredo" not in r and "<" not in r
