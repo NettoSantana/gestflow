@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\assistente_whatsapp_ia.py
-# Último recode: 2026-12-15 19:32 (America/Bahia)
-# Motivo: Provar segurança de consultas e rascunhos fictícios no DEV, com roteamento real e SQLite somente leitura.
+# Último recode: 2026-12-15 19:55 (America/Bahia)
+# Motivo: Corrigir filtros de consulta, agregações, referências e leitura negada indevidamente no DEV.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -408,6 +408,7 @@ class Contexto:
             return "Consulta restrita à empresa autorizada. Não posso alterar ou excluir dados nesta consulta."
         if "pdf" in t:
             return "Não posso confirmar o histórico de envio de PDF nesta consulta. Nenhum envio realizado."
+        t = re.sub(r"\bsem alterar nada\b", "", t).strip(" ,.")
         if re.search(r"\b(?:editar|alterar|excluir|enviar|aprovar|confirmar|duplicar|transformar|mudar)\b", t) and "mentira" not in t:
             return "Consulta somente leitura. Nenhuma alteração ou envio realizado."
         if "rascunho" in t:
@@ -450,7 +451,16 @@ class Contexto:
         t = re.sub(r"\b(?:orc(?!-)|orcs|orcamntos?|orcametos?)\b", "orcamento", t)
         t = re.sub(r"\bqto\b", "quanto", t)
         t = re.sub(r"\b(?:pfv|ai|por favor)\b", "", t).strip()
-        numero = re.search(r"\borc-\d{4}-\d+\b|(?<=orcamento )\d{1,10}\b|\b\d{3,10}\b", t)
+        limite_min = limite_max = None
+        for limite in re.finditer(r"(?:(ate|no maximo|no minimo|a partir de)\s+)?r\$\s*(\d+(?:\.\d{3})*(?:,\d{1,2})?)(?:\s+(ou mais|ou menos))?", t):
+            quantia = Decimal(limite[2].replace(".", "").replace(",", "."))
+            if limite[1] in ("ate", "no maximo") or limite[3] == "ou menos":
+                limite_max = quantia
+            elif limite[1] in ("no minimo", "a partir de") or limite[3] == "ou mais":
+                limite_min = quantia
+        t = re.sub(r"(?:(?:ate|no maximo|no minimo|a partir de)\s+)?r\$\s*\d+(?:\.\d{3})*(?:,\d{1,2})?(?:\s+(?:ou mais|ou menos))?", "", t)
+        referencias = list(re.finditer(r"\borc-\d{4}-\d+\b|(?<=orcamento )\d{1,10}\b|\b\d{3,10}\b", t))
+        numero = referencias[-1] if referencias else None
         if numero and re.search(r"(?:de|em|ano) 20\d\d\b", t) and numero[0].startswith("20"):
             numero = None
         temas = {
@@ -499,7 +509,8 @@ class Contexto:
             ultimo = bool(re.search(r"\bultim[oa]\b|mais recente", t))
             maior = bool(re.search("maior|mais caro", t))
             menor = bool(re.search("menor|mais barato", t))
-            total = bool(re.search(r"\b(?:total|quanto|quantos|quantas|soma|somar)\b", t))
+            contar = bool(re.search(r"\b(?:quantos|quantas)\b", t)) and not re.search(r"\b(?:valor|total|soma|somar|some)\b", t)
+            total = bool(re.search(r"\b(?:total|quanto|quantos|quantas|soma|somar|some)\b", t))
             if not (ultimo or maior or menor) and (tema or re.search(r"\b(?:dele|desse|deste orcamento|ele|status)\b", t)):
                 return ficha(selecionado) if selecionado else "Informe o número do orçamento."
             hoje = self.a.hoje_empresa()
@@ -525,6 +536,8 @@ class Contexto:
             texto = re.sub(r"\b(?:sem|no total)\b.*", "", texto)
             texto = re.sub(r"\bem (?!orcamentos?\b).*", "", texto)
             texto = re.sub(r"\bde orcamentos?\b", "", texto)
+            texto = re.sub(r"\bexistem?\b|[?.!,]+.*$", "", texto).strip()
+            texto = re.sub(r"\s+de\s*$", "", texto)
             clientes = re.findall(r"\b(?:da|do|de|pra|para|na|cliente) (?:cliente )?([a-z0-9][\w .&-]*)", texto)
             clientes = [c.strip() for c in re.split(r" e (?:da |do )?", clientes[-1])] if clientes else []
             clientes = [re.sub(r" (?:abertos?|cancelados?|enviados?|finalizados?)$", "", c) for c in clientes
@@ -562,7 +575,9 @@ class Contexto:
                 return [r for r in rows if cliente in norm(r["cliente"] or "")
                         and (not mes or data(r).startswith(mes))
                         and (not st or norm(str(r["status"])) == st or status(r) == nomes.get(st))
-                        and (not sem or "cancel" not in norm(status(r) + str(r["status"])))]
+                        and (not sem or "cancel" not in norm(status(r) + str(r["status"])))
+                        and (limite_min is None or valor(r) >= limite_min)
+                        and (limite_max is None or valor(r) <= limite_max)]
             if len(clientes) > 1:
                 if len(clientes) != 2 or not total:
                     return "Indique dois clientes para comparar os totais."
@@ -578,6 +593,9 @@ class Contexto:
                 return "Nenhum orçamento encontrado para esses filtros."
             if ultimo or maior or menor:
                 return ficha(max(encontrados, key=valor) if maior else min(encontrados, key=valor) if menor else encontrados[0])
+            if contar:
+                salvar()
+                return f"{len(encontrados)} orçamento(s)"
             if total:
                 salvar()
                 return (f"{cliente.upper() or 'Todos os clientes'} • {mes or 'Todo o período'} • "
