@@ -1,6 +1,6 @@
 # Caminho: apps/gestflow/assistente_whatsapp_ia.py
 # Último recode: 2026-12-15 16:49:23 (America/Bahia)
-# Motivo: Restaurar orçamento global independente do Gerador, preservando os demais fluxos da MAIN.
+# Motivo: Consultas de orçamento por texto, memória contextual e paginação.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -256,6 +256,115 @@ class Contexto:
             self.exigir("clientes")
         if m == "cadastro" and not any(self.pode(t, "criar") for t in cadastro.TIPOS.values()):
             raise PermissionError
+
+    def consulta_orcamento_texto(self, t, m):
+        # Consultas somente leitura; nenhuma aprovação ou envio por número.
+        q = dict(self.info.get("consulta", {})) if m == "orc_consulta" else {}
+        if t in ("0", "voltar", "menu", "cancelar", "continuar"):
+            if m == "orc_consulta" and t == "continuar":
+                self.salvar({})
+                return self.a._wa_orcamento_receber(self.conn, self.tel, "continuar", "text")
+            return None
+        if re.search(r"\b(?:criar|novo|nova|editar|excluir|enviar|aprovar|confirmar|gerador|calcular|duplicar|transformar)\b", t):
+            return "Envie MENU para escolher outra operação. Nenhum registro foi alterado." if m == "orc_consulta" else None
+        explicita = bool(re.search(r"\b(?:orcamentos?|propostas?)\b", t) and re.search(
+            r"\b(?:mostr\w*|list\w*|consult\w*|ver|proc\w*|qual|quant\w*|valor|total|ultimo|detalhes)\b", t))
+        if m != "orc_consulta" and not explicita:
+            return None
+        self.exigir("orcamentos")
+        rows = [dict(r) for r in self.conn.execute(
+            "SELECT id,numero,cliente,status,valor_total,data,observacoes,forma_pagamento,prazo_entrega,validade FROM orcamentos WHERE empresa_id=? ORDER BY id DESC",
+            (self.eid,))]
+        def dinheiro(v):
+            return "R$ " + self.a._formatar_decimal_brl(self.a._decimal_moeda(v))
+        def mostrar(r, detalhes=False):
+            msg = f"*{r['numero']}*\nCliente: {r['cliente']}\nData: {r['data']}\nStatus: {r['status']}\nValor: {dinheiro(r['valor_total'])}"
+            if detalhes:
+                msg += f"\nPagamento: {r['forma_pagamento']}\nPrazo: {r['prazo_entrega']}\nValidade: {r['validade']}\nEscopo: {str(r['observacoes'] or '')[:1800]}"
+            return msg + "\nDETALHES — Ver escopo\nLISTA — Voltar aos resultados\n0 — Menu"
+        def guardar():
+            self.salvar({"m": "orc_consulta", "consulta": q})
+        selecionado = next((r for r in rows if r["id"] == q.get("id")), None)
+        if selecionado and (t in ("detalhes", "valor", "e o anterior", "anterior") or re.search(r"\b(?:desse|deste|selecionado)\b", t)):
+            if t in ("e o anterior", "anterior"):
+                ids = q.get("ids", [])
+                pos = ids.index(selecionado["id"]) if selecionado["id"] in ids else -1
+                if pos < 0 or pos + 1 >= len(ids):
+                    return "Não há orçamento anterior nesta consulta."
+                selecionado = next((r for r in rows if r["id"] == ids[pos+1]), None)
+                if not selecionado:
+                    return "Registro indisponível. Envie LISTA."
+                q["id"] = selecionado["id"]
+                guardar()
+            return mostrar(selecionado, "detalhes" in t)
+        if re.fullmatch(r"[1-9]", t) and q.get("pagina_ids"):
+            pos = int(t)-1
+            if pos >= len(q["pagina_ids"]):
+                return "Escolha um número apresentado na lista."
+            r = next((r for r in rows if r["id"] == q["pagina_ids"][pos]), None)
+            if not r:
+                return "Registro indisponível. Envie LISTA."
+            q["id"] = r["id"]
+            guardar()
+            return mostrar(r)
+        if t in ("lista", "proxima", "pagina anterior") and q.get("ids") is not None:
+            ids = q["ids"]
+            por_id = {r["id"]:r for r in rows}
+            encontrados = [por_id[x] for x in ids if x in por_id]
+            pagina = max(0, q.get("pagina", 0) + (1 if t == "proxima" else -1 if t == "pagina anterior" else 0))
+        else:
+            if re.search(r"\b(?:aprovados?|pendentes?)\b", t):
+                return "Qual status deseja consultar? " + ", ".join(str(e["nome"]) for e in self.a.listar_status_orcamento_configurados(self.eid)) + "."
+            numero = re.search(r"\b(?:orc-\d{4}-\d+|\d{3,10})\b", t)
+            cliente = ""
+            if not numero:
+                match = re.search(r"\b(?:da|do|de|para|na|no)\s+(.+)$", t)
+                if match:
+                    cliente = re.sub(r"\s+(?:deste mes|desse mes|este mes)$", "", match[1]).strip()
+                    if cliente in ("cliente inexistente",):
+                        cliente = match[1]
+                elif not explicita and t not in ("todos", "todas"):
+                    cliente = t
+            status = ""
+            for e in self.a.listar_status_orcamento_configurados(self.eid):
+                nome = norm(str(e["nome"]))
+                if re.search(r"\b" + re.escape(nome) + r"s?\b", t):
+                    status = str(e["codigo"])
+                    break
+            mes = bool(re.search(r"\b(?:deste|desse|este|nesse|neste) mes\b", t))
+            encontrados = [r for r in rows if
+                (not numero or norm(str(r["numero"])) == numero[0] or norm(str(r["numero"])).split("-")[-1].lstrip("0") == numero[0].lstrip("0"))
+                and (not cliente or cliente in norm(str(r["cliente"])))
+                and (not status or norm(str(r["status"])) == norm(status))
+                and (not mes or str(r["data"]).startswith(self.a.hoje_empresa().isoformat()[:7]))]
+            pagina = 0
+            q = {"ids":[r["id"] for r in encontrados], "pagina":0}
+            if not encontrados:
+                guardar()
+                return "Nenhum orçamento encontrado para esta consulta."
+            if numero or re.search(r"\bultim[oa]\b", t):
+                if len(encontrados) == 1 or not numero:
+                    r = encontrados[0]
+                    q["id"] = r["id"]
+                    guardar()
+                    return mostrar(r, "detalhes" in t)
+            if re.search(r"\b(?:total|quanto|quantos|quantas)\b", t):
+                from decimal import Decimal
+                total = sum((self.a._decimal_moeda(r["valor_total"]) for r in encontrados), Decimal(0))
+                cancelados = sum((self.a._decimal_moeda(r["valor_total"]) for r in encontrados if norm(str(r["status"])) == "cancelado"), Decimal(0))
+                guardar()
+                return f"{len(encontrados)} orçamento(s)\nTotal geral: {dinheiro(total)}\nCancelados: {dinheiro(cancelados)}\nTotal sem cancelados: {dinheiro(total-cancelados)}\nEnvie LISTA para ver registros."
+        pagina = min(pagina, max(0, (len(encontrados)-1)//8))
+        itens = encontrados[pagina*8:pagina*8+8]
+        q.update(pagina=pagina, pagina_ids=[r["id"] for r in itens])
+        q.pop("id", None)
+        guardar()
+        self.a.app.logger.info("WA consulta orcamentos quantidade=%s pagina=%s", len(encontrados), pagina+1)
+        return (f"*Orçamentos — {len(encontrados)} registro(s)*\n" + "\n".join(
+            f"{i} — {r['numero']} • {r['cliente']} • {r['data']} • {r['status']} • {dinheiro(r['valor_total'])}"
+            for i,r in enumerate(itens,1)) + f"\nPágina {pagina+1}/{max(1,(len(encontrados)+7)//8)}"
+            + ("\nPROXIMA — Mais resultados" if (pagina+1)*8 < len(encontrados) else "")
+            + ("\nPAGINA ANTERIOR — Voltar página" if pagina else "") + "\n0 — Menu")
 
     def consultar_os(self, status="", cliente=""):
         self.exigir("ordens_servico")
@@ -570,20 +679,25 @@ class Contexto:
                 return "IA indisponível. Seu rascunho foi preservado.", None
             return self.migrar_gerador(texto)
         if tipo in ("text", "audio") and m in ("", "menu", "orc_menu", "orc_consulta") and "financeiro" not in ctx["etapas"]:
-            consulta = re.fullmatch(r"(?:listar|mostrar|consultar|ver) (?:os )?orcamentos(?: (?:da|do|de|para) (.+))?", t)
-            if consulta or (m == "orc_consulta" and t not in ("0", "voltar", "menu", "cancelar")):
-                self.exigir("orcamentos")
-                busca = (consulta.group(1) or "") if consulta else ("" if t == "todos" else t)
-                rows = self.conn.execute(
-                    "SELECT numero,cliente,status,valor_total FROM orcamentos WHERE empresa_id=? ORDER BY id DESC",
-                    (self.eid,),
-                ).fetchall()
-                encontrados = [r for r in rows if not busca or busca in norm(str(r["cliente"] or "")) or busca in norm(str(r["numero"] or ""))]
-                if not encontrados:
-                    return "Nenhum orçamento encontrado. Informe outro cliente ou número.", None
-                msg = "*Orçamentos*\n" + "\n".join(
-                    f"{r['numero']} • {r['cliente']} • {r['status']} • R$ {r['valor_total']}" for r in encontrados[:15])
-                return msg + "\nMostrando até 15 registros." + ("\nEnvie CONTINUAR para retomar o rascunho." if "orcamentos" in ctx["etapas"] else ""), None
+            if tipo == "text":
+                resultado = self.consulta_orcamento_texto(t, m)
+                if resultado is not None:
+                    return resultado, None
+            else:
+                consulta = re.fullmatch(r"(?:listar|mostrar|consultar|ver) (?:os )?orcamentos(?: (?:da|do|de|para) (.+))?", t)
+                if consulta or (m == "orc_consulta" and t not in ("0", "voltar", "menu", "cancelar")):
+                    self.exigir("orcamentos")
+                    busca = (consulta.group(1) or "") if consulta else ("" if t == "todos" else t)
+                    rows = self.conn.execute(
+                        "SELECT numero,cliente,status,valor_total FROM orcamentos WHERE empresa_id=? ORDER BY id DESC",
+                        (self.eid,),
+                    ).fetchall()
+                    encontrados = [r for r in rows if not busca or busca in norm(str(r["cliente"] or "")) or busca in norm(str(r["numero"] or ""))]
+                    if not encontrados:
+                        return "Nenhum orçamento encontrado. Informe outro cliente ou número.", None
+                    msg = "*Orçamentos*\n" + "\n".join(
+                        f"{r['numero']} • {r['cliente']} • {r['status']} • R$ {r['valor_total']}" for r in encontrados[:15])
+                    return msg + "\nMostrando até 15 registros." + ("\nEnvie CONTINUAR para retomar o rascunho." if "orcamentos" in ctx["etapas"] else ""), None
             if m in ("orc_menu", "orc_consulta") and t in ("0", "voltar", "menu", "cancelar"):
                 self.salvar({"m": "menu"})
                 return MENU, None
