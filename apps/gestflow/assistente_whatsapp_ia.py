@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\assistente_whatsapp_ia.py
-# Último recode: 2026-12-16 06:24 (America/Bahia)
-# Motivo: Corrigir falhas da auditoria real de orçamentos, exclusivamente no DEV.
+# Último recode: 2026-12-16 06:34 (America/Bahia)
+# Motivo: Corrigir comparações, paginação e consultas externas detectadas na auditoria de 300 casos DEV.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -475,6 +475,8 @@ class Contexto:
             if not 1 <= int(t) <= len(pagina_ids) or pagina_ids[int(t)-1] not in por_id:
                 return "Selecione um número da página ou informe o código completo do orçamento."
             return ficha(por_id[pagina_ids[int(t)-1]])
+        if t == "lista anterior" and not selecionado and ids and "pagina" in q:
+            t = "pagina anterior"
         if t == "anterior" and not selecionado and ids and "pagina" in q:
             t = "pagina anterior"
         if t in ("anterior", "o anterior", "e o anterior"):
@@ -525,7 +527,7 @@ class Contexto:
             texto = re.sub(r"\bexistem?\b|[?.!,]+.*$", "", texto).strip()
             texto = re.sub(r"\s+de\s*$", "", texto)
             clientes = re.findall(r"\b(?:da|do|de|pra|para|na|cliente) (?:cliente )?([a-z0-9][\w .&-]*)", texto)
-            clientes = [c.strip() for c in re.split(r" e (?:da |do )?", clientes[-1])] if clientes else []
+            clientes = [c.strip() for c in re.split(r" e (?:(?:da|do|de|das|dos) )?", clientes[-1])] if clientes else []
             clientes = [re.sub(r" (?:abertos?|cancelados?|enviados?|finalizados?)$", "", c) for c in clientes
                         if not re.match(r"(?:orcamento|proposta|maior|menor|todos|todas|valor|cliente\b|mes\b)", c)]
             global_ = bool(re.search(r"\b(?:geral|todos|todas|no total)\b", t))
@@ -544,6 +546,10 @@ class Contexto:
                 mes = mes or q.get("mes", "")
                 st = st or ("" if sem else q.get("status", ""))
                 sem = sem or (not st and bool(q.get("sem")))
+            if (clientes and re.match(r"^(?:qual|quais|quem|como|onde|quando|por que)\b", t)
+                    and not any((tema, global_, st, mes, sem, total, ultimo, maior, menor))
+                    and not re.search(r"\b(?:orcamentos?|propostas?|cliente|list\w*|consult\w*|mostr\w*|busc\w*)\b", t)):
+                return "Sou o assistente operacional do GestFlow. Envie uma consulta de orçamento ou MENU para escolher um módulo."
             if (clientes and not any(c in norm(r["cliente"] or "") for c in clientes for r in rows)
                     and not any((global_, st, mes, sem, total, ultimo, maior, menor))
                     and not re.search(r"\b(?:orcamentos?|propostas?|cliente|list\w*|consult\w*|mostr\w*|busc\w*)\b", t)):
@@ -571,6 +577,8 @@ class Contexto:
             if len(clientes) > 1:
                 if len(clientes) != 2 or not total:
                     return "Indique dois clientes para comparar os totais."
+                if any(not any(c in norm(r["cliente"] or "") for r in rows) for c in clientes):
+                    return "Não localizei um dos clientes. Confira os nomes para comparar os totais."
                 valores = [soma(filtrar(c)) for c in clientes]
                 return "\n".join(f"{c.upper()}: {moeda(v)}" for c, v in zip(clientes, valores)) + \
                     f"\nDiferença: {moeda(abs(valores[0]-valores[1]))}"
@@ -1192,6 +1200,9 @@ class Contexto:
 def consulta_textual(t, m):
     if m == "orc_consulta":
         return not re.match(r"^(?:novo|criar|gerador|converter|transformar) ", t)
+    if m in ("", "menu", "orc_menu") and re.match(
+            r"^(?:compare|comparar)\s+(?:os? |as? )?(?:valor(?:es)? )?tota(?:l|is)\s+(?:dos? |das? |de )", t):
+        return True
     if m == "menu" and t in ("voltar", "cancelar", "continuar", "continuar rascunho"):
         return True
     if m in ("menu", "gerador", "orc_menu") and "rascunho" in t and re.search(r"\b(?:status|situacao|estado|existe|tenho)\b", t):
