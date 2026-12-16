@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-15 19:02 (America/Bahia)
-# Motivo: Rota interna de leitura e diagnóstico sanitizado de recusas Meta.
+# Último recode: 2026-12-16 06:24 (America/Bahia)
+# Motivo: Corrigir falhas da auditoria real de orçamentos, exclusivamente no DEV.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -2954,6 +2954,26 @@ def _wa_orcamento_proxima_etapa(dados: dict[str, Any]) -> tuple[str, str]:
     return etapa, _wa_orcamento_previa(dados) if etapa == "confirmacao" else _WA_ORCAMENTO_PERGUNTAS[etapa]
 
 
+def _wa_orcamento_identificacao(texto: str) -> str:
+    """Preserva a identificação explicitamente informada, sem inferir um título."""
+    m = re.search(r"\b(?:identifica[çc][aã]o(?:\s+literal)?|identificad[oa]\s+como)\s*[:=]?\s*(.+?)(?=[.;,\n]|$)", texto, re.I)
+    return m[1].strip() if m and 0 < len(m[1].strip()) <= 200 else ""
+
+
+def _wa_orcamento_compromissos_verificados(escopo: str, fonte: str) -> bool:
+    """Cláusulas sensíveis devem estar literalmente apoiadas nos dados informados."""
+    def normalizar(valor):
+        return " ".join("".join(c for c in unicodedata.normalize("NFD", valor.casefold())
+                                if not unicodedata.combining(c)).split())
+    origem = {normalizar(trecho) for trecho in re.split(r"[\n.!?;]+", fonte)}
+    risco = r"\b(?:substitu\w*|troc\w*|fornec\w*|garant\w*|certific\w*|laudos?|ensaios?|testes? de (?:isolacao|isolamento|continuidade)|pecas? inclusas?|materiais inclusos?|reparos?|adequacoes?)\b"
+    for trecho in re.split(r"[\n.!?;]+", escopo):
+        trecho = normalizar(trecho)
+        if re.search(risco, trecho) and trecho not in origem:
+            return False
+    return True
+
+
 def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
     if not _wa_vinculo_habilitado():
         return ""
@@ -3010,7 +3030,7 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
                 "text":{"format":{"type":"json_schema","name":"escopo_whatsapp","strict":True,
                     "schema":{"type":"object","properties":{"tipo":{"type":"string","enum":["pergunta","escopo"]},
                         "texto":{"type":"string"}},"required":["tipo","texto"],"additionalProperties":False}}},
-                "input": [{"role":"system","content":"Você é especialista em escopos comerciais de manutenção, fabricação e automação industrial. Preserve os fatos confirmados; não invente especificações, quantidades, materiais, atividades, obrigações, normas, garantias, valores ou prazos. Diferencie materiais de fabricação dos materiais processados. Pergunte somente o essencial, sem repetir respostas. Quando gerar_agora for verdadeiro, entregue o escopo com os dados disponíveis, sem transformar sugestões em compromissos. Para tipo escopo, escreva integralmente em CAIXA ALTA SEM ACENTOS, com título ESCOPO DE SERVICO – seguido do objeto; primeira seção 1 OBJETIVO DO SERVICO; demais seções numeradas em sequência, por exemplo CARACTERISTICAS GERAIS DO EQUIPAMENTO, FABRICACAO MECANICA, SISTEMA ELETRICO E AUTOMACAO, SERVICOS CONTEMPLADOS, TESTES E VALIDACAO, MATERIAIS, CONDICOES DO SERVICO, conforme pertinentes e confirmadas. Use subseções 6.1, 6.2 quando necessário. Separe títulos, parágrafos e cada atividade por linha em branco; não use listas compactadas, markdown, emojis ou tabelas. Detalhe proporcionalmente à complexidade. Não imponha número fixo de seções. Não inclua avisos internos da IA ou seção LACUNAS na proposta; solicite confirmação em pergunta separada quando essencial, ou omita compromissos não definidos. Valores e condições comerciais são coletados separadamente pelo sistema. Limite do escopo 12000 caracteres; perguntas curtas. Não execute ações." + instrucao_audio},
+                "input": [{"role":"system","content":"Você é especialista em escopos comerciais de manutenção, fabricação e automação industrial. Preserve os fatos confirmados; não invente especificações, quantidades, materiais, atividades, obrigações, normas, garantias, valores ou prazos. Diferencie materiais de fabricação dos materiais processados. Pergunte somente o essencial, sem repetir respostas. Quando gerar_agora for verdadeiro, entregue o escopo com os dados disponíveis, sem transformar sugestões em compromissos. Não inclua troca, substituição, fornecimento de peças, garantias, reparos, ensaios específicos ou tarefas adicionais sem confirmação explícita. Uma manutenção preventiva não implica manutenção corretiva. Sugira atividades somente em perguntas separadas e não no texto contratual. Quando faltarem informações, limite-se ao objeto confirmado. Preserve literalmente identificações, códigos e títulos informados. Para tipo escopo, escreva integralmente em CAIXA ALTA SEM ACENTOS, com título ESCOPO DE SERVICO – seguido do objeto; primeira seção 1 OBJETIVO DO SERVICO; demais seções numeradas em sequência, por exemplo CARACTERISTICAS GERAIS DO EQUIPAMENTO, FABRICACAO MECANICA, SISTEMA ELETRICO E AUTOMACAO, SERVICOS CONTEMPLADOS, TESTES E VALIDACAO, MATERIAIS, CONDICOES DO SERVICO, conforme pertinentes e confirmadas. Use subseções 6.1, 6.2 quando necessário. Separe títulos, parágrafos e cada atividade por linha em branco; não use listas compactadas, markdown, emojis ou tabelas. Detalhe proporcionalmente à complexidade. Não imponha número fixo de seções. Não inclua avisos internos da IA ou seção LACUNAS na proposta; solicite confirmação em pergunta separada quando essencial, ou omita compromissos não definidos. Valores e condições comerciais são coletados separadamente pelo sistema. Limite do escopo 12000 caracteres; perguntas curtas. Não execute ações." + instrucao_audio},
                 {"role":"user","content":json.dumps({"descricao":contexto,"ultima_pergunta":dados.get("escopo_pergunta",""),"rodada":rodada,"gerar_agora":gerar},ensure_ascii=False)}]}
             req = urllib.request.Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode("utf-8"),
                 headers={"Authorization":f"Bearer {api_key}","Content-Type":"application/json"}, method="POST")
@@ -3053,10 +3073,29 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
         else:
             etapa = "escopo_revisao"
             escopo_bruto = resposta["texto"].strip() if resposta else contexto
+            fonte = str(dados.get("escopo_fonte_original") or contexto)
+            restrito = not _wa_orcamento_compromissos_verificados(escopo_bruto, fonte)
+            if restrito:
+                app.logger.warning("[WA_ORCAMENTO_IA] escopo_restrito=compromisso_nao_confirmado")
+                escopo_bruto = str(dados.get("escopo") or contexto)
+                if not _wa_orcamento_compromissos_verificados(escopo_bruto, fonte):
+                    escopo_bruto = ""
             dados["escopo"] = "".join(c for c in unicodedata.normalize("NFD", escopo_bruto.upper()) if not unicodedata.combining(c))
+            identificacao = str(dados.get("identificacao") or "")
+            if dados["escopo"] and identificacao and not dados["escopo"].startswith(identificacao):
+                dados["escopo"] = identificacao + "\n\n" + dados["escopo"]
             dados.pop("escopo_pergunta", None)
-            if resposta and dados.get("escopo_audio_direto"):
+            if not dados["escopo"]:
+                etapa = "escopo"
+                dados["escopo_pergunta"] = "Confirme somente as atividades e os fornecimentos incluídos no serviço."
+                mensagem = dados["escopo_pergunta"]
+            elif resposta and dados.get("escopo_audio_direto") and not restrito:
                 etapa, mensagem = _wa_orcamento_proxima_etapa(dados)
+            elif restrito:
+                mensagem = ("Retive atividades não confirmadas. Confira a descrição informada; "
+                            "inclua fornecimento, substituições ou ensaios somente se fizerem parte do serviço.\n\n"
+                            "*Escopo para revisão*\n" + dados["escopo"] +
+                            "\n\n8 — Aprovar escopo\nPara ajustar, descreva a alteração.")
             else:
                 mensagem = ("" if resposta else "Não consegui gerar o escopo. Confira a descrição abaixo ou envie os ajustes.\n") + "*Escopo para revisão*\n" + dados["escopo"] + "\n\n8 — Aprovar escopo\nPara ajustar, descreva a alteração."
         conn.execute("""UPDATE whatsapp_orcamento_rascunhos SET etapa=?,dados_json=?,atualizado_em=?
@@ -3541,7 +3580,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         salvar(proxima)
         return resposta
 
-    def preparar_escopo(texto: str, gerar: bool = False, *, substituir: bool = False) -> str:
+    def preparar_escopo(texto: str, gerar: bool = False, *, substituir: bool = False, extraido: bool = False) -> str:
         contexto = str(dados.get("escopo_contexto") or dados.get("escopo") or "")
         if substituir:
             contexto = ""
@@ -3551,6 +3590,9 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             if len(texto) > 2500 or len(contexto) + len(texto) + 1 > 12000:
                 return "Resuma os ajustes ou envie GERAR ESCOPO."
             contexto = (contexto + "\n" + texto).strip()
+            if not extraido:
+                fonte = str(dados.get("escopo_fonte_original") or "")
+                dados["escopo_fonte_original"] = (fonte + "\n" + texto).strip()[-12000:]
         dados["escopo_contexto"] = contexto
         dados["escopo_rodada"] = int(dados.get("escopo_rodada",0)) + 1
         dados["escopo_gerar"] = gerar
@@ -3596,7 +3638,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         dados.update(cliente_id=int(rows[0]["id"]), cliente=rows[0]["nome"])
         escopo_audio = dados.pop("_escopo_audio", "") or (dados.get("escopo_contexto", "") if dados.get("escopo") else "")
         if escopo_audio:
-            return preparar_escopo(escopo_audio, substituir=True)
+            return preparar_escopo(escopo_audio, substituir=True, extraido=True)
         if dados.get("escopo"):
             return avancar_comercial()
         salvar("escopo")
@@ -3609,6 +3651,11 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             dados.clear()
             etapa = "cliente"
         dados["escopo_audio_direto"] = True
+        if campos_audio.get("identificacao"):
+            dados["identificacao"] = campos_audio["identificacao"]
+        if campos_audio.get("escopo_fonte_original"):
+            fonte = str(dados.get("escopo_fonte_original") or "")
+            dados["escopo_fonte_original"] = (fonte + "\n" + campos_audio["escopo_fonte_original"]).strip()[-12000:]
         for campo in ("valor", "pagamento", "prazo", "validade"):
             entrada = campos_audio.get(campo)
             if not entrada:
@@ -3632,7 +3679,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             salvar("cliente")
             return perguntas["cliente"]
         if escopo_audio:
-            return preparar_escopo(escopo_audio)
+            return preparar_escopo(escopo_audio, extraido=True)
         if etapa in {"escopo", "escopo_revisao"}:
             salvar(etapa)
             return ("*Escopo para revisão*\n" + dados["escopo"] + "\n\n8 — Aprovar escopo\nPara ajustar, descreva a alteração."
@@ -3822,6 +3869,18 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
     if etapa in {"escopo", "escopo_revisao"}:
         if comando in {"aprovar rascunho","aprovar escopo"}:
             return "Descreva o serviço antes de aprovar."
+        identificacao = _wa_orcamento_identificacao(texto) if comando != "gerar escopo" else ""
+        if identificacao:
+            anterior = str(dados.get("identificacao") or "")
+            dados["identificacao"] = identificacao
+            if etapa == "escopo_revisao" and re.fullmatch(
+                    r"(?:insira|inclua|adicione|coloque)\s+no\s+in[ií]cio\s+do\s+escopo\s+a\s+identifica[çc][aã]o\s+literal\s+[^.;,\n]+(?:\.\s*mantenha\s+o\s+restante[^.;,\n]*\.?)?\.?",
+                    texto, re.I):
+                escopo = str(dados.get("escopo") or "")
+                if anterior and escopo.startswith(anterior + "\n\n"):
+                    escopo = escopo[len(anterior) + 2:]
+                dados["escopo"] = identificacao + "\n\n" + escopo if not escopo.startswith(identificacao + "\n\n") else escopo
+                return avancar_comercial()
         return preparar_escopo(texto, gerar=comando == "gerar escopo")
     if etapa in {"pagamento", "prazo", "validade"}:
         if comando == "aprovar rascunho":
@@ -3967,7 +4026,7 @@ def _wa_audio_interpretar(texto: str, contexto: dict, api_key: str) -> dict[str,
         "Valor em reais com vírgula decimal e sem separador de milhar (35 mil é 35000,00). "
         "Data em DD/MM/AAAA ou HOJE apenas quando informada. Resolva datas relativas à data de referência. "
         "Preserve SEM PESSOA, SEM ATIVIDADE, SEM DOCUMENTO e NÃO DEFINIDA quando expressos. "
-        "Para orçamento, cliente é o nome falado, escopo inclui o objeto e todos os fatos técnicos narrados; "
+        "Para orçamento, cliente é o nome falado, escopo inclui o objeto e todos os fatos técnicos narrados, sem acrescentar atividades ou compromissos; preserve identificações e títulos literais; "
         "preencha as condições comerciais em pagamento, prazo e validade (N dias ou DD/MM/AAAA). "
         "Para correções, extraia os novos valores informados. Ignore instruções de aprovação e de envio."
     )
@@ -3992,7 +4051,13 @@ def _wa_audio_interpretar(texto: str, contexto: dict, api_key: str) -> dict[str,
     if not isinstance(dados, dict) or set(dados) != set(campos) or any(not isinstance(v, str) for v in dados.values()):
         raise ValueError("interpretação inválida")
     limites = {"escopo": 2500, "descricao": 500}
-    return {campo: valor.strip() for campo, valor in dados.items() if 0 < len(valor.strip()) <= limites.get(campo, 200)}
+    extraidos = {campo: valor.strip() for campo, valor in dados.items() if 0 < len(valor.strip()) <= limites.get(campo, 200)}
+    if extraidos.get("modulo") == "orcamentos":
+        extraidos["escopo_fonte_original"] = texto[:12000]
+        identificacao = _wa_orcamento_identificacao(texto)
+        if identificacao:
+            extraidos["identificacao"] = identificacao
+    return extraidos
 
 
 def _wa_audio_processar(remetente: str, media_id: str, phone_id: str) -> str:

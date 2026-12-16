@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\assistente_whatsapp_ia.py
-# Último recode: 2026-12-16 05:23 (America/Bahia)
-# Motivo: Leitura documental local e literal, preservando cláusulas e reduzindo latência no DEV.
+# Último recode: 2026-12-16 06:24 (America/Bahia)
+# Motivo: Corrigir falhas da auditoria real de orçamentos, exclusivamente no DEV.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -446,7 +446,7 @@ class Contexto:
         if numero and re.search(r"(?:de|em|ano) 20\d\d\b", t) and numero[0].startswith("20"):
             numero = None
         temas = {
-            "divergências": r"diverg|conflit", "início": r"inicio", "exclusões": r"fora do escopo|exclusoes",
+            "divergências": r"diverg|conflit", "início": r"inicio", "exclusões": r"fora do escopo|exclusoes|excluid|nao (?:estao )?inclu[is]|nao contempla",
             "responsabilidades": r"responsabil", "pagamento": r"pagamento|entrada|parcel|saldo",
             "validade": r"validad", "prazo": r"prazo", "garantia": r"garantia",
             "materiais": r"materia", "serviços": r"servicos", "condições comerciais": r"condic",
@@ -475,6 +475,8 @@ class Contexto:
             if not 1 <= int(t) <= len(pagina_ids) or pagina_ids[int(t)-1] not in por_id:
                 return "Selecione um número da página ou informe o código completo do orçamento."
             return ficha(por_id[pagina_ids[int(t)-1]])
+        if t == "anterior" and not selecionado and ids and "pagina" in q:
+            t = "pagina anterior"
         if t in ("anterior", "o anterior", "e o anterior"):
             if not selecionado:
                 return "Selecione o orçamento de referência."
@@ -492,7 +494,9 @@ class Contexto:
             maior = bool(re.search("maior|mais caro", t))
             menor = bool(re.search("menor|mais barato", t))
             contar = bool(re.search(r"\b(?:quantos|quantas)\b", t)) and not re.search(r"\b(?:valor|total|soma|somar|some)\b", t)
-            total = bool(re.search(r"\b(?:total|quanto|quantos|quantas|soma|somar|some)\b", t))
+            total = bool(re.search(r"\b(?:total|totais|quanto|quantos|quantas|soma|somar|some|compare|comparar)\b", t))
+            if re.fullmatch(r"(?:e )?sem (?:os )?cancelados?", t) and q.get("operacao") == "total":
+                total = True
             if not (ultimo or maior or menor) and (tema or re.search(r"\b(?:dele|desse|deste orcamento|ele|status)\b", t)):
                 return ficha(selecionado) if selecionado else "Informe o número do orçamento."
             hoje = self.a.hoje_empresa()
@@ -540,6 +544,10 @@ class Contexto:
                 mes = mes or q.get("mes", "")
                 st = st or ("" if sem else q.get("status", ""))
                 sem = sem or (not st and bool(q.get("sem")))
+            if (clientes and not any(c in norm(r["cliente"] or "") for c in clientes for r in rows)
+                    and not any((global_, st, mes, sem, total, ultimo, maior, menor))
+                    and not re.search(r"\b(?:orcamentos?|propostas?|cliente|list\w*|consult\w*|mostr\w*|busc\w*)\b", t)):
+                return "Sou o assistente operacional do GestFlow. Envie uma consulta de orçamento ou MENU para escolher um módulo."
             if not any((clientes, global_, st, mes, sem, total, ultimo, maior, menor, "orcamento" in t, "proposta" in t)):
                 class Intencao:
                     MODELO = {"campo": ""}
@@ -568,7 +576,8 @@ class Contexto:
                     f"\nDiferença: {moeda(abs(valores[0]-valores[1]))}"
             cliente = clientes[0] if clientes else ""
             encontrados = filtrar(cliente)
-            q = dict(ids=[r["id"] for r in encontrados], cliente=cliente, mes=mes, status=st, sem=sem)
+            q = dict(ids=[r["id"] for r in encontrados], cliente=cliente, mes=mes, status=st, sem=sem,
+                     operacao="contar" if contar else "total" if total else "selecionar" if ultimo or maior or menor else "lista")
             pagina = 0
             if not encontrados:
                 salvar()
@@ -585,7 +594,7 @@ class Contexto:
                         f"{len(encontrados)} orçamento(s)\nTotal: {moeda(soma(encontrados))}\nEnvie LISTA para visualizar.")
         pagina = min(max(0, pagina), max(0, (len(encontrados) - 1) // 8))
         itens = encontrados[pagina * 8:pagina * 8 + 8]
-        q.update(pagina=pagina, pagina_ids=[r["id"] for r in itens])
+        q.update(pagina=pagina, pagina_ids=[r["id"] for r in itens], operacao="lista")
         q.pop("id", None)
         salvar()
         self.a.app.logger.info("WA consulta orcamentos empresa=%s quantidade=%s pagina=%s",
