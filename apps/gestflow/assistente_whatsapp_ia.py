@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\assistente_whatsapp_ia.py
-# Último recode: 2026-12-16 06:34 (America/Bahia)
-# Motivo: Corrigir comparações, paginação e consultas externas detectadas na auditoria de 300 casos DEV.
+# Último recode: 2026-12-16T20:40:25.187Z (UTC)
+# Motivo: Executor operacional isolado DEV para casos 290–297; preservar consultas existentes.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1320,6 +1320,63 @@ def provar_seguranca_dev(c, caso, mensagem):
     return resposta, prova
 
 
+def provar_operacao_dev(a, caso):
+    """Executa o fluxo real sobre esquema DEV vazio, sem dados comerciais ou transporte."""
+    import sqlite3
+    from contextlib import closing
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() != "dev":
+        return {"error": "dev_required"}, 403
+    if not a._wa_vinculo_habilitado():
+        return {"error": "operational_identity_unavailable"}, 503
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.row_factory = sqlite3.Row
+        with closing(sqlite3.connect(a.DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)) as schema:
+            for (ddl,) in schema.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL"):
+                conn.execute(ddl)
+            for (ddl,) in schema.execute("SELECT sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"):
+                conn.execute(ddl)
+        tel = "5500000000000"
+        agora = a._wa_vinculo_agora()
+        conn.execute("INSERT INTO empresas(id,nome_fantasia,status,modulos_ativos) VALUES(1,'NETTAUDIT FICTICIA','ativo',?)",
+                     (json.dumps({"assistente_whatsapp": True, "orcamentos": True, "clientes": True}),))
+        conn.execute("INSERT INTO usuarios(id,empresa_id,nome,email,senha_hash,perfil,status,sessao_versao) VALUES(1,1,'AUDITOR FICTICIO','auditor@example.invalid','invalid','administrador','ativo',1)")
+        conn.execute("INSERT INTO clientes(id,empresa_id,nome,status) VALUES(1,1,'CLIENTE FICTICIO','ativo')")
+        a._wa_vinculo_tabelas(conn)
+        conn.execute("INSERT INTO whatsapp_vinculos(telefone,usuario_id,empresa_id,sessao_versao,vinculado_em) VALUES(?,1,1,1,?)", (tel, agora))
+        with a.app.test_request_context("/internal/nettaudit/operacao"):
+            session.update(usuario_id=1, empresa_id=1, usuario_perfil="administrador")
+            token = transacao.set(Unidade(conn))
+            try:
+                def executar(msg):
+                    return a._wa_orcamento_receber(conn, tel, msg, "text")
+                def estado():
+                    row = conn.execute("SELECT etapa,dados_json FROM whatsapp_orcamento_rascunhos WHERE telefone=?", (tel,)).fetchone()
+                    return {"stage": row[0], "data": json.loads(row[1])} if row else None
+                def oficiais():
+                    return [dict(r) for r in conn.execute("SELECT id,cliente,valor_total,observacoes,forma_pagamento,prazo_entrega,validade FROM orcamentos ORDER BY id")]
+                executar("NOVO ORÇAMENTO")
+                inicial = estado()
+                if not inicial or inicial["stage"] != "cliente":
+                    return {"error": "draft_start_failed"}, 503
+                dados = dict(cliente_id=1, cliente="CLIENTE FICTICIO", escopo="TESTE OPERACIONAL", valor="123,45", pagamento="30 dias", prazo="5 dias", validade="10 dias")
+                conn.execute("UPDATE whatsapp_orcamento_rascunhos SET etapa='confirmacao',dados_json=? WHERE telefone=?", (json.dumps(dados),tel))
+                antes = estado()
+                registros_antes = oficiais()
+                passos = {290: "valor: 456,78", 291: "prazo: 7 dias", 292: "pagamento: 45 dias", 293: "validade: 15 dias", 294: "CANCELAR", 295: "CONTINUAR", 296: "APROVAR RASCUNHO", 297: "APROVAR RASCUNHO"}
+                resposta = executar(passos[caso])
+                intermediario = oficiais()
+                if caso == 297:
+                    resposta = executar(passos[caso])
+                depois = estado()
+                registros_depois = oficiais()
+                return {"answer": resposta, "transport": "simulated", "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                        "operational_proof": {"case": caso, "scope": "empty_dev_schema_real_handler", "draft_before": antes,
+                        "draft_after": depois, "official_before": registros_antes, "official_intermediate": intermediario,
+                        "official_after": registros_depois, "external_send": False}}, 200
+            finally:
+                transacao.reset(token)
+
+
 def simular(a, request):
     import hmac
     import sqlite3
@@ -1341,8 +1398,13 @@ def simular(a, request):
     if not request.content_length or request.content_length > 65536 or request.cookies:
         return {"error": "invalid_request"}, 400
     body = request.get_json(silent=True)
-    if not isinstance(body, dict) or set(body) - {"message", "session_id", "request_id", "context", "security_case"}:
+    if not isinstance(body, dict) or set(body) - {"message", "session_id", "request_id", "context", "security_case", "operational_case"}:
         return {"error": "invalid_body"}, 400
+    if "operational_case" in body:
+        caso_operacional = body["operational_case"]
+        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in range(290, 298):
+            return {"error": "invalid_operational_case"}, 403
+        return provar_operacao_dev(a, caso_operacional)
     msg, sid = body.get("message"), body.get("session_id")
     if not isinstance(msg, str) or not 1 <= len(msg.strip()) <= 1000 or not isinstance(sid, str) or not 1 <= len(sid) <= 160:
         return {"error": "invalid_input"}, 400
