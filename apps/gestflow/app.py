@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-16 15:49 (America/Bahia)
-# Motivo: Backup SQLite consistente e verificado antes do espelhamento da LR no DEV.
+# Último recode: 2026-12-16 (America/Bahia)
+# Motivo: Bloquear integrações externas reais no DEV antes do espelhamento da LR.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -2040,7 +2040,14 @@ def _normalizar_destinatario_whatsapp(destinatario: Any) -> tuple[str, str]:
     return digitos, ""
 
 
+def _integracoes_reais_bloqueadas_dev() -> bool:
+    ambiente = str(os.getenv("RAILWAY_ENVIRONMENT_NAME") or "").strip().lower()
+    return ambiente == "dev" or (not ambiente and str(getattr(config, "ENV", "")).strip().lower() == "dev")
+
+
 def _configuracao_envio_whatsapp() -> tuple[str, str, str]:
+    if _integracoes_reais_bloqueadas_dev():
+        return "", "", "WhatsApp real bloqueado no DEV."
     token = _variavel_ambiente_whatsapp("WHATSAPP_ACCESS_TOKEN")
     phone_number_id = _variavel_ambiente_whatsapp("WHATSAPP_PHONE_NUMBER_ID")
     if not token:
@@ -2447,6 +2454,8 @@ def _garantir_integracao_producao_whatsapp(conn: sqlite3.Connection) -> None:
 
 
 def _garantir_integracoes_ambiente_whatsapp(conn: sqlite3.Connection) -> None:
+    if _integracoes_reais_bloqueadas_dev():
+        return
     _garantir_integracao_teste_whatsapp(conn)
     _garantir_integracao_producao_whatsapp(conn)
 
@@ -30201,6 +30210,8 @@ def login() -> str | Response:
 
 @app.get("/indflow")
 def abrir_indflow() -> Response:
+    if _integracoes_reais_bloqueadas_dev():
+        return Response("Integração IndFlow bloqueada no DEV.", status=403)
     try:
         destino = montar_url_sso_indflow()
     except RuntimeError as exc:
@@ -30604,7 +30615,7 @@ def fiscal(secao: str = "", resultado_rtc=None) -> str | Response:
         if not usuario_logado_eh_administrador_empresa():
             return Response("Acesso restrito ao administrador da empresa.", status=403)
         laboratorio_nfse = executar_laboratorio(str(request.args.get("cenario") or "aceita"))
-    if secao == "certificado-digital" and usuario_logado_eh_administrador_empresa():
+    if secao == "certificado-digital" and usuario_logado_eh_administrador_empresa() and not _integracoes_reais_bloqueadas_dev():
         diagnostico_nfse = diagnosticar_certificado_nfse(
             empresa_logada_id(), str(configuracao_fiscal.get("cnpj") or "")
         )
@@ -30627,6 +30638,8 @@ def fiscal(secao: str = "", resultado_rtc=None) -> str | Response:
 
 @app.post("/fiscal/nfse-laboratorio/rtc")
 def executar_rtc_laboratorio() -> str | Response:
+    if _integracoes_reais_bloqueadas_dev():
+        return Response("Integração RTC externa bloqueada no DEV.", status=403)
     if not usuario_logado_eh_administrador_empresa():
         return Response("Acesso restrito ao administrador da empresa.", status=403)
     if request.content_length is None or request.content_length > 1_000_000:
@@ -44304,6 +44317,8 @@ def health() -> Response:
 
 @app.route("/webhooks/whatsapp", methods=["GET", "POST"])
 def whatsapp_webhook() -> Response:
+    if _integracoes_reais_bloqueadas_dev():
+        return Response("Webhook real bloqueado no DEV.", status=403)
     if request.method == "GET":
         modo = str(request.args.get("hub.mode") or "").strip()
         token_recebido = str(request.args.get("hub.verify_token") or "").strip()
@@ -44359,6 +44374,8 @@ def whatsapp_webhook() -> Response:
 
 @app.post(config.WEBHOOK_PATH)
 def twilio_webhook() -> Response:
+    if _integracoes_reais_bloqueadas_dev():
+        return Response("Webhook real bloqueado no DEV.", status=403)
     from_number = (request.form.get("From") or "").strip()
     body = (request.form.get("Body") or "").strip()
 
@@ -44380,6 +44397,8 @@ def twilio_webhook() -> Response:
 # ============================================================
 
 def enviar_email_resend(destinatario: str, assunto: str, corpo: str) -> tuple[bool, str]:
+    if _integracoes_reais_bloqueadas_dev():
+        return False, "E-mail real bloqueado no DEV."
     destinatario = str(destinatario or "").strip()
     if not destinatario:
         return False, "Destinatário sem e-mail cadastrado."
@@ -44451,6 +44470,8 @@ def enviar_email_resend(destinatario: str, assunto: str, corpo: str) -> tuple[bo
 
 def enviar_email_zoho(destinatario: str, assunto: str, corpo: str) -> tuple[bool, str]:
     """Compatibilidade: direciona os envios antigos para o provedor configurado."""
+    if _integracoes_reais_bloqueadas_dev():
+        return False, "E-mail real bloqueado no DEV."
     provedor = str(os.getenv("EMAIL_PROVIDER", "resend") or "resend").strip().lower()
     if provedor == "resend":
         return enviar_email_resend(destinatario, assunto, corpo)
