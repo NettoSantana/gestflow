@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-16 06:24 (America/Bahia)
-# Motivo: Corrigir falhas da auditoria real de orçamentos, exclusivamente no DEV.
+# Último recode: 2026-12-16 15:49 (America/Bahia)
+# Motivo: Backup SQLite consistente e verificado antes do espelhamento da LR no DEV.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -24214,13 +24214,28 @@ def gerar_backup_configurado(motivo: str) -> Path | None:
     diretorio.mkdir(parents=True, exist_ok=True)
     nome_motivo = _normalizar_chave_campo_configuravel(motivo) or "automatico"
     destino = diretorio / f"gestflow_{agora_empresa().strftime('%Y%m%d_%H%M%S')}_{nome_motivo}.db"
+    from contextlib import closing
+    from tempfile import NamedTemporaryFile
+
+    temporario = None
     try:
-        with conectar_db() as conn:
-            conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
-        shutil.copy2(DB_PATH, destino)
+        with NamedTemporaryFile(dir=diretorio, prefix=".gestflow_", suffix=".tmp", delete=False) as arquivo:
+            temporario = Path(arquivo.name)
+        with closing(sqlite3.connect(DB_PATH.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as origem:
+            with closing(sqlite3.connect(temporario, timeout=30)) as copia:
+                origem.backup(copia)
+                if copia.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                    raise sqlite3.DatabaseError("Backup SQLite inconsistente")
+        os.replace(temporario, destino)
     except (OSError, sqlite3.Error):
         app.logger.exception("Falha ao gerar backup configurado.")
         return None
+    finally:
+        if temporario is not None:
+            try:
+                temporario.unlink(missing_ok=True)
+            except OSError:
+                app.logger.warning("Falha ao remover arquivo temporário de backup.")
 
     retencao = int(float(valor_configuracao_modulo("gerais", "retencao_dados_dias", 1825) or 1825))
     limite = agora_empresa().timestamp() - max(retencao, 30) * 86400
