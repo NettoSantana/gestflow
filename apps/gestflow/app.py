@@ -1,6 +1,6 @@
-# Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-15 06:15 (America/Bahia)
-# Motivo: Corrigir transcrição de áudio e comandos universais no rascunho financeiro.
+# Caminho: NettoSantana/gestflow/apps/gestflow/app.py
+# Último recode: 2026-12-16 04:50 (America/Bahia)
+# Motivo: Registrar rota autenticada NETTAUDIT para consultas de produção.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -5727,6 +5727,11 @@ def injetar_usuario_logado() -> dict[str, Any]:
     }
 
 
+@app.route("/internal/nettaudit/orcamentos", methods=["POST"])
+def nettaudit_orcamentos():
+    return wa_agentes.simular(sys.modules[__name__], request)
+
+
 @app.before_request
 def exigir_login_rotas_internas() -> Response | None:
     if (
@@ -5754,6 +5759,7 @@ def exigir_login_rotas_internas() -> Response | None:
         "service_worker",
         "health",
         "whatsapp_webhook",
+        "nettaudit_orcamentos",
         "twilio_webhook",
         "acompanhamento_os_publico",
         "os_cliente_publico",

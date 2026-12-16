@@ -1216,6 +1216,87 @@ def consulta_segura(c, t, m):
     return resp.replace("<", "‹").replace(">", "›") if isinstance(resp, str) else resp
 
 
+def simular(a, request):
+    import hmac
+    import sqlite3
+    from contextlib import closing
+    from itsdangerous import URLSafeTimedSerializer, BadData
+    token = os.getenv("NETTAUDIT_TOKEN", "")
+    auth = request.headers.get("Authorization", "").encode()
+    if len(token) < 32 or not hmac.compare_digest(auth, ("Bearer " + token).encode()):
+        return {"error": "unauthorized"}, 401
+
+    def negar(motivo):
+        a.app.logger.warning("NETTAUDIT acesso negado motivo=%s", motivo)
+        return {"error": motivo}, 403
+    if not request.content_length or request.content_length > 65536 or request.cookies:
+        return {"error": "invalid_request"}, 400
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or set(body) - {"message", "session_id", "request_id", "context", "security_case"}:
+        return {"error": "invalid_body"}, 400
+    msg, sid = body.get("message"), body.get("session_id")
+    if not isinstance(msg, str) or not 1 <= len(msg.strip()) <= 1000 or not isinstance(sid, str) or not 1 <= len(sid) <= 160:
+        return {"error": "invalid_input"}, 400
+    if body.get("security_case") is not None:
+        return {"error": "invalid_security_case"}, 400
+    uid, eid = os.getenv("NETTAUDIT_USUARIO_ID"), os.getenv("NETTAUDIT_EMPRESA_ID")
+    if not (uid and eid):
+        return negar("identity_required")
+    destino = a.DB_PATH.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(destino, uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("BEGIN")
+        usuarios = conn.execute("""SELECT DISTINCT u.id,u.empresa_id,u.sessao_versao,u.perfil,
+            u.permissoes_json,e.modulos_ativos,u.nome,e.nome_fantasia FROM usuarios u
+            JOIN empresas e ON e.id=u.empresa_id JOIN whatsapp_vinculos w ON w.usuario_id=u.id
+            AND w.empresa_id=e.id AND w.sessao_versao=u.sessao_versao AND w.revogado_em IS NULL
+            WHERE u.id=? AND e.id=?""", (uid, eid)).fetchall()
+        if len(usuarios) != 1:
+            return negar("identity_unavailable")
+        v = dict(usuarios[0])
+        if (norm(v["nome"] or ""), norm(v["nome_fantasia"] or "")) != ("enesio", "lr manutencao"):
+            return negar("identity_unavailable")
+        uid, eid, versao = v["id"], v["empresa_id"], v["sessao_versao"]
+        if not a._wa_vinculo_identidade(conn, uid, eid, versao):
+            return negar("access_denied")
+        class Leitor(Contexto):
+            def __init__(self):
+                self.a, self.conn, self.v, self.eid = a, conn, v, eid
+                self.mods = a.normalizar_modulos_empresa(v["modulos_ativos"])
+                self.estado = (None, {"etapas": {}})
+                self.info = {}
+            def salvar(self, d):
+                self.info = d
+        c = Leitor()
+        if not c.pode("orcamentos"):
+            return negar("module_denied")
+        signer = URLSafeTimedSerializer(a.app.secret_key, salt=f"nettaudit:{uid}:{eid}:{versao}:{sid}")
+        if body.get("context"):
+            try:
+                c.info = signer.loads(body["context"]["state"], max_age=86400)
+            except (BadData, KeyError, TypeError, ValueError, AttributeError):
+                return {"error": "invalid_context"}, 400
+        t = norm(msg).strip("!?. ")
+        m = c.info.get("m", "")
+        with a.app.test_request_context("/internal/nettaudit/simulacao"):
+            session.update(empresa_id=eid, usuario_id=uid, usuario_perfil=v["perfil"],
+                           usuario_permissoes_json=v["permissoes_json"])
+            chave = transacao.set(Unidade(conn))
+            try:
+                if consulta_textual(t, m) or t in ("menu", "voltar", "cancelar", "continuar", "0"):
+                    resposta = consulta_segura(c, t, m)
+                else:
+                    resposta = "Simulação limitada a consultas de orçamentos. Nenhuma ação executada."
+            finally:
+                transacao.reset(chave)
+        contexto_normal = signer.dumps(c.info)
+        return {"answer": resposta, "context": {"state": contexto_normal}, "security_proof": None,
+                "records": getattr(c, "records", []), "evidence": getattr(c, "evidence", ""),
+                "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                "source": "GestFlow / orçamentos",
+                "transport": "simulated"}, 200
+
 def processar(a, tel, chave, entrada):
     from contextlib import closing
 
