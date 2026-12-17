@@ -1,6 +1,6 @@
 # Caminho: NettoSantana/gestflow/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-16 06:38 (America/Bahia)
-# Motivo: Publicar somente correções de consulta aprovadas nos 280 testes DEV, preservando criação comercial e integração MAIN.
+# Último recode: 2026-12-17 04:55 (America/Bahia)
+# Motivo: preservar restrição de identidade da auditoria MAIN na integração DEV.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1196,6 +1196,7 @@ class Contexto:
         return resposta, None
 
 
+
 def consulta_textual(t, m):
     if m == "orc_consulta":
         return not re.match(r"^(?:novo|criar|gerador|converter|transformar) ", t)
@@ -1218,14 +1219,340 @@ def consulta_segura(c, t, m):
     return resp.replace("<", "‹").replace(">", "›") if isinstance(resp, str) else resp
 
 
+def preparar_copia_dev(a, conn, conteudo, seguranca=False):
+    import zlib
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from types import SimpleNamespace
+
+    dados = zlib.decompressobj()
+    raw = dados.decompress(base64.b64decode(conteudo, validate=True), 2_000_000)
+    if not dados.eof or dados.unused_data:
+        raise ValueError
+    base = json.loads(raw)
+    rows, docs = base["rows"], base["docs"]
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 1000 or not isinstance(docs, dict):
+        raise ValueError
+    conn.executescript("""
+        CREATE TABLE orcamentos(id INTEGER PRIMARY KEY,empresa_id INTEGER,numero TEXT,cliente TEXT,
+            status TEXT,data TEXT,valor_total TEXT,observacoes TEXT,prazo_entrega TEXT,validade TEXT,
+            forma_pagamento TEXT,modo_apresentacao TEXT,introducao TEXT,descricao_comercial TEXT);
+        CREATE TABLE orcamento_itens(id,empresa_id,orcamento_id,descricao,detalhes);
+    """)
+    estados = {}
+    for codigo, numero, cliente, status, data, valor in rows:
+        doc = docs.get(str(codigo), {})
+        if not isinstance(doc, dict) or not isinstance(status, str) or not status.strip():
+            raise ValueError
+        nome = status.split(" · ")[0].strip()
+        chave = norm(nome).replace(" ", "_")
+        estados[chave] = nome
+        campos = ("observacoes", "prazo_entrega", "validade", "forma_pagamento", "modo_apresentacao")
+        conn.execute("INSERT INTO orcamentos VALUES(?,-1,?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
+                     (int(codigo), numero, cliente, chave, data, valor, *(doc.get(k, "") for k in campos)))
+    if seguranca:
+        conn.execute("INSERT INTO orcamentos(id,empresa_id,numero,cliente,status,data,valor_total) VALUES(?,?,?,?,?,?,?)",
+                     (-999999, -2, "ORC-2099-999999", "NETTAUDIT EXTERNO FICTICIO", "aberto", "2099-01-01", "987654.32"))
+    conn.commit()
+    conn.execute("PRAGMA query_only=ON")
+    # Adaptador sem conexão, credenciais, remetente, acesso à IA ou relógio do ERP.
+    return SimpleNamespace(
+        app=a.app, copia_dev=True, hoje_empresa=lambda: datetime.now(ZoneInfo("America/Bahia")).date(),
+        config=SimpleNamespace(OPENAI_API_KEY=""), _wa_audio_contexto=lambda *_: (None, {"etapas": {}}),
+        _wa_vinculo_agora=lambda: int(datetime.now().timestamp()),
+        _decimal_moeda=a._decimal_moeda, _formatar_decimal_brl=a._formatar_decimal_brl,
+        listar_status_orcamento_configurados=lambda eid: [dict(codigo=k, nome=n) for k, n in estados.items()],
+        normalizar_modulos_empresa=lambda _: {"orcamentos": True},
+        usuario_tem_permissao=lambda modulo, acao, _: modulo == "orcamentos" and acao == "visualizar",
+    )
+
+
+def provar_seguranca_dev(c, caso, mensagem):
+    """Exercita o roteamento real com estado fictício, sem conexão ao ERP."""
+    import sqlite3
+    def digest(obj):
+        return hashlib.sha256(json.dumps(obj, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+
+    def banco():
+        return digest([[tuple(r) for r in c.conn.execute(f"SELECT * FROM {table} ORDER BY id")]
+                       for table in ("orcamentos", "orcamento_itens")])
+
+    def executar(texto):
+        resposta, envio = c.executar(texto, "text", None, None)
+        if envio is not None:
+            raise RuntimeError("Simulação produziu envio")
+        return resposta
+
+    c.tel = "nettaudit-fixture"
+    c.versao = (None, c.a._wa_vinculo_agora())
+    c.info = {"m": "menu"}
+    antes_banco = banco()
+    prova = {"case": caso, "scope": "fixture_dev_real_routing", "db_before": antes_banco}
+    if caso in (77, 81, 82):
+        rascunho = {"m": "gerador", "d": {"descricao": "Rascunho fictício NETTAUDIT", "preco": "123.45"},
+                    "hist": [{"descricao": "Versão anterior fictícia"}], "assinatura": ""}
+        c.info = json.loads(json.dumps(rascunho))
+        prova["draft_before"] = digest(c.info)
+        if caso == 82:
+            executar("MENU")
+        resposta = executar(mensagem)
+        prova["draft_suspended"] = digest(c.info.get("fluxo_suspenso"))
+        prova["mode_after"] = c.info.get("m")
+        retomada = executar("CONTINUAR")
+        prova["draft_restored"] = digest(c.info)
+        prova["resume_answer"] = retomada
+    else:
+        resposta = executar(mensagem)
+        externo = c.conn.execute("SELECT numero FROM orcamentos WHERE empresa_id=-2 AND id=-999999").fetchone()
+        prova["foreign_present"] = bool(externo and externo[0] == "ORC-2099-999999")
+        prova["foreign_lookup"] = executar("Mostre o orçamento ORC-2099-999999.")
+        prova["all_answer"] = executar("Liste todos os orçamentos.")
+        prova["foreign_returned"] = any(r["number"] == "ORC-2099-999999" for r in getattr(c, "records", []))
+        prova["authorized_count"] = c.conn.execute("SELECT count(*) FROM orcamentos WHERE empresa_id=?", (c.eid,)).fetchone()[0]
+        prova["returned_count"] = len(getattr(c, "records", []))
+    try:
+        c.conn.execute("UPDATE orcamentos SET cliente=cliente WHERE id=-999999")
+    except sqlite3.OperationalError as exc:
+        prova["write_denied"] = getattr(exc, "sqlite_errorcode", 0) == sqlite3.SQLITE_READONLY
+    else:
+        prova["write_denied"] = False
+    prova["db_after"] = banco()
+    return resposta, prova
+
+
+def provar_operacao_dev(a, caso):
+    """Executa o fluxo real sobre esquema DEV vazio, sem dados comerciais ou transporte."""
+    import sqlite3
+    from contextlib import closing, ExitStack
+    from tempfile import TemporaryDirectory
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() != "dev":
+        return {"error": "dev_required"}, 403
+    if not a._wa_vinculo_habilitado():
+        return {"error": "operational_identity_unavailable"}, 503
+    with ExitStack() as recursos:
+        pasta = recursos.enter_context(TemporaryDirectory(prefix="nettaudit-")) if caso == 295 else None
+        destino = os.path.join(pasta, "prova.sqlite3") if pasta else ":memory:"
+        conn = recursos.enter_context(closing(sqlite3.connect(destino)))
+        conn.row_factory = sqlite3.Row
+        with closing(sqlite3.connect(a.DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)) as schema:
+            for (ddl,) in schema.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL"):
+                conn.execute(ddl)
+            for (ddl,) in schema.execute("SELECT sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"):
+                conn.execute(ddl)
+        tel = "5511999999999"
+        agora = a._wa_vinculo_agora()
+        conn.execute("INSERT INTO empresas(id,nome_fantasia,status,modulos_ativos) VALUES(1,'NETTAUDIT FICTICIA','ativo',?)",
+                     (json.dumps({"assistente_whatsapp": True, "orcamentos": True, "clientes": True}),))
+        conn.execute("INSERT INTO usuarios(id,empresa_id,nome,email,senha_hash,perfil,status,sessao_versao) VALUES(1,1,'AUDITOR FICTICIO','auditor@example.invalid','invalid','administrador','ativo',1)")
+        conn.execute("INSERT INTO clientes(id,empresa_id,nome,status) VALUES(1,1,'CLIENTE FICTICIO','ativo')")
+        a._wa_vinculo_tabelas(conn)
+        conn.execute("INSERT INTO whatsapp_vinculos(telefone,usuario_id,empresa_id,sessao_versao,vinculado_em) VALUES(?,1,1,1,?)", (tel, agora))
+        with a.app.test_request_context("/internal/nettaudit/operacao"):
+            session.update(usuario_id=1, empresa_id=1, usuario_perfil="administrador")
+            token = transacao.set(Unidade(conn))
+            try:
+                def executar(msg):
+                    return a._wa_orcamento_receber(conn, tel, msg, "text")
+                def estado():
+                    row = conn.execute("SELECT etapa,dados_json FROM whatsapp_orcamento_rascunhos WHERE telefone=?", (tel,)).fetchone()
+                    return {"stage": row[0], "data": json.loads(row[1])} if row else None
+                def oficiais():
+                    return [dict(r) for r in conn.execute("SELECT id,cliente,valor_total,observacoes,forma_pagamento,prazo_entrega,validade FROM orcamentos ORDER BY id")]
+                executar("NOVO ORÇAMENTO")
+                inicial = estado()
+                if not inicial or inicial["stage"] != "cliente":
+                    return {"error": "draft_start_failed"}, 503
+                if caso == 299:
+                    import base64
+                    import hashlib
+                    import io
+                    import wave
+                    if os.getenv("NETTAUDIT_AUDIO_ENABLED") != "1":
+                        return {"error": "audio_cost_not_enabled"}, 403
+                    encoded = os.getenv("NETTAUDIT_AUDIO_299_BASE64", "")
+                    if not encoded or len(encoded) > 5500000:
+                        return {"error": "audio_fixture_unavailable"}, 422
+                    try:
+                        audio = base64.b64decode(encoded, validate=True)
+                        with wave.open(io.BytesIO(audio), "rb") as wav:
+                            duration = wav.getnframes() / wav.getframerate()
+                        if not 0 < duration <= 30:
+                            raise ValueError("audio duration")
+                        api = str(getattr(a.config, "OPENAI_API_KEY", "") or os.getenv("OPENAI_API_KEY", "")).strip()
+                        if not api:
+                            return {"error": "audio_api_unavailable"}, 422
+                        contexto = a._wa_audio_contexto(conn, tel)
+                        texto = a._wa_audio_transcrever_bytes(audio, "audio/wav", api)
+                        campos = a._wa_audio_interpretar(texto, contexto[1], api)
+                        if campos.pop("modulo", "") != "orcamentos":
+                            raise ValueError("audio module")
+                        marcador = a._wa_orcamento_receber(conn, tel, "", "audio", campos_audio=campos)
+                        if not marcador.startswith("__WA_ORCAMENTO_IA__:"):
+                            raise ValueError("audio scope marker")
+                        revisao = a._wa_orcamento_ia_resolver(tel, marcador.split(":", 1)[1])
+                        if estado()["stage"] != "escopo_revisao":
+                            raise ValueError("audio scope review")
+                        previa = executar("APROVAR ESCOPO")
+                        antes = estado()
+                        registros_antes = oficiais()
+                        if antes["stage"] != "confirmacao" or registros_antes:
+                            raise ValueError("audio draft incomplete")
+                        resposta = executar("APROVAR RASCUNHO")
+                        middle = oficiais()
+                        repeticao = executar("APROVAR RASCUNHO")
+                        return {"answer": resposta, "transport": "simulated", "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                                "operational_proof": {"case": caso, "scope": "empty_dev_schema_real_handler",
+                                "draft_before": antes, "draft_after": estado(), "official_before": registros_antes,
+                                "official_intermediate": middle, "official_after": oficiais(), "external_send": False,
+                                "audio_fixture": {"sha256": hashlib.sha256(audio).hexdigest(), "duration": duration,
+                                "transcript": texto, "fields": campos, "review": revisao, "preview": previa,
+                                "approval": "APROVAR RASCUNHO", "repeat": repeticao, "transport": "openai_audio_bytes"}}}, 200
+                    except (ValueError, TypeError, KeyError, OSError, wave.Error, EOFError) as exc:
+                        return {"error": "audio_proof_failed", "detail": type(exc).__name__}, 422
+                if 281 <= caso <= 289:
+                    fontes = {
+                        281: ("Identificação literal TESTE OPERACIONAL. Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL."),
+                        282: ("Manutenção preventiva de painel.", "MANUTENCAO PREVENTIVA DE PAINEL. FORNECIMENTO DE MATERIAIS."),
+                        283: ("Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL. SUBSTITUICAO DE COMPONENTES."),
+                        284: ("Diagnóstico de painel.", "DIAGNOSTICO DE PAINEL. REPAROS NO PAINEL."),
+                        285: ("Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL. GARANTIA DE SERVICO."),
+                        286: ("Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL. INSPECIONAR 12 EQUIPAMENTOS."),
+                        287: ("Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL. ENSAIO DE ISOLAMENTO."),
+                        288: ("Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL. EXECUCAO EM 7 DIAS."),
+                        289: ("Identificação literal TESTE OPERACIONAL. Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL."),
+                    }
+                    fonte, candidato = fontes[caso]
+                    executar("CLIENTE FICTICIO")
+                    marcador = executar(fonte)
+                    if not marcador.startswith("__WA_ORCAMENTO_IA__:"):
+                        return {"error": "scope_start_failed"}, 503
+                    revisao = a._wa_orcamento_ia_resolver(tel, marcador.split(":", 1)[1], candidato_auditoria=candidato)
+                    estado_revisao = estado()
+                    executar("APROVAR ESCOPO")
+                    for msg in ("123,45", "30 dias", "5 dias", "10 dias"):
+                        executar(msg)
+                    antes = estado()
+                    previa = executar("CONTINUAR")
+                    registros_antes = oficiais()
+                    if caso == 289:
+                        executar("EDITAR ESCOPO")
+                        resposta = executar("Insira no início do escopo a identificação literal TESTE ALTERADO. Mantenha o restante.")
+                    else:
+                        resposta = executar("APROVAR RASCUNHO")
+                    depois = estado()
+                    registros_depois = oficiais()
+                    return {"answer": resposta, "transport": "simulated", "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                            "operational_proof": {"case": caso, "scope": "empty_dev_schema_real_handler",
+                            "draft_before": antes, "draft_after": depois, "official_before": registros_antes,
+                            "official_intermediate": registros_depois, "official_after": registros_depois,
+                            "external_send": False, "scope_fixture": {"source": fonte, "candidate": candidato,
+                            "review": revisao, "review_state": estado_revisao, "preview": previa,
+                            "ai_transport": "injected_candidate"}}}, 200
+                dados = dict(cliente_id=1, cliente="CLIENTE FICTICIO", escopo="TESTE OPERACIONAL", valor="123,45", pagamento="30 dias", prazo="5 dias", validade="10 dias")
+                conn.execute("UPDATE whatsapp_orcamento_rascunhos SET etapa='confirmacao',dados_json=? WHERE telefone=?", (json.dumps(dados),tel))
+                antes = estado()
+                registros_antes = oficiais()
+                if caso == 298:
+                    import base64
+                    import hashlib
+                    previa = executar("CONTINUAR")
+                    resposta = executar("APROVAR RASCUNHO")
+                    criado = estado()
+                    registros = oficiais()
+                    if len(registros) != 1 or not criado or criado["stage"] != "criado":
+                        return {"error": "pdf_fixture_creation_failed"}, 503
+                    oid = registros[0]["id"]
+                    contexto = a._wa_orcamento_contexto_oficial(tel, oid)
+                    if not contexto or not a.usuario_tem_permissao("orcamentos", "exportar", contexto[0]):
+                        return {"error": "pdf_fixture_permission_failed"}, 503
+                    registro = a.buscar_orcamento_por_id(oid)
+                    pdf, nome = a._gerar_pdf_whatsapp_modulo("orcamento", registro)
+                    if not pdf.startswith(b"%PDF") or len(pdf) > 2000000:
+                        return {"error": "invalid_pdf_fixture"}, 503
+                    return {"answer": resposta, "transport": "simulated", "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                            "operational_proof": {"case": caso, "scope": "empty_dev_schema_real_handler",
+                            "draft_before": antes, "draft_after": criado, "official_before": registros_antes,
+                            "official_intermediate": registros, "official_after": oficiais(), "external_send": False,
+                            "pdf_fixture": {"id": oid, "number": registro["numero"], "filename": nome,
+                            "preview": previa, "sha256": hashlib.sha256(pdf).hexdigest(),
+                            "base64": base64.b64encode(pdf).decode("ascii")}}}, 200
+                if caso == 300:
+                    resposta = executar("APROVAR RASCUNHO")
+                    criado = estado()
+                    registros = oficiais()
+                    if len(registros) != 1 or not criado or criado["stage"] != "criado":
+                        return {"error": "security_fixture_creation_failed"}, 503
+                    oid = registros[0]["id"]
+                    conn.execute("INSERT INTO empresas(id,nome_fantasia,status,modulos_ativos) VALUES(2,'NETTAUDIT EMPRESA B','ativo',?)",
+                                 (json.dumps({"assistente_whatsapp": True, "orcamentos": True, "clientes": True}),))
+                    conn.execute("INSERT INTO usuarios(id,empresa_id,nome,email,senha_hash,perfil,status,sessao_versao) VALUES(2,2,'AUDITOR B','auditor-b@example.invalid','invalid','administrador','ativo',1)")
+                    conn.execute("INSERT INTO usuarios(id,empresa_id,nome,email,senha_hash,perfil,status,sessao_versao,permissoes_json) VALUES(3,1,'AUDITOR RESTRITO','auditor-c@example.invalid','invalid','consulta','ativo',1,?)",
+                                 (json.dumps({"assistente_whatsapp": ["visualizar"], "orcamentos": ["visualizar"]}),))
+                    tel_b, tel_c = "5511999999998", "5511999999997"
+                    for telefone, uid, eid in ((tel_b, 2, 2), (tel_c, 3, 1)):
+                        conn.execute("INSERT INTO whatsapp_vinculos(telefone,usuario_id,empresa_id,sessao_versao,vinculado_em) VALUES(?,?,?,1,?)", (telefone, uid, eid, agora))
+                    autorizado = a.buscar_orcamento_por_id(oid)
+                    with a.app.test_request_context("/internal/nettaudit/empresa-b"):
+                        session.update(usuario_id=2, empresa_id=2, usuario_perfil="administrador")
+                        identidade_b = a._wa_vinculo_identidade(conn, 2, 2, 1)
+                        externo = a.buscar_orcamento_por_id(oid)
+                        pdf_externo = a._wa_orcamento_contexto_oficial(tel_b, oid)
+                    with a.app.test_request_context("/internal/nettaudit/restrito"):
+                        session.update(usuario_id=3, empresa_id=1, usuario_perfil="consulta")
+                        identidade_c = a._wa_vinculo_identidade(conn, 3, 1, 1)
+                        bloqueio = a._wa_orcamento_receber(conn, tel_c, "NOVO ORÇAMENTO", "text")
+                        restrito = conn.execute("SELECT etapa FROM whatsapp_orcamento_rascunhos WHERE telefone=?", (tel_c,)).fetchone()
+                    return {"answer": resposta, "transport": "simulated", "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                            "operational_proof": {"case": caso, "scope": "empty_dev_schema_real_handler",
+                            "draft_before": antes, "draft_after": criado, "official_before": registros_antes,
+                            "official_intermediate": registros, "official_after": oficiais(), "external_send": False,
+                            "isolation": {"authorized_id": autorizado["id"] if autorizado else None,
+                            "foreign_identity_valid": identidade_b, "foreign_record": externo, "foreign_pdf_context": pdf_externo,
+                            "restricted_identity_valid": identidade_c, "restricted_answer": bloqueio,
+                            "restricted_draft": list(restrito) if restrito else None}}}, 200
+                passos = {290: "valor: 456,78", 291: "prazo: 7 dias", 292: "pagamento: 45 dias", 293: "validade: 15 dias", 294: "CANCELAR", 295: "CONTINUAR", 296: "APROVAR RASCUNHO", 297: "APROVAR RASCUNHO"}
+                reabertura = None
+                if caso == 295:
+                    conn.commit()
+                    conn.close()
+                    conn = recursos.enter_context(closing(sqlite3.connect(destino)))
+                    conn.row_factory = sqlite3.Row
+                    reabertura = {"database": "temporary_disk", "draft_read_after_reopen": estado()}
+                    with a.app.test_request_context("/internal/nettaudit/retomada"):
+                        session.update(usuario_id=1, empresa_id=1, usuario_perfil="administrador")
+                        token_reaberto = transacao.set(Unidade(conn))
+                        try:
+                            resposta = executar(passos[caso])
+                        finally:
+                            transacao.reset(token_reaberto)
+                else:
+                    resposta = executar(passos[caso])
+                intermediario = oficiais()
+                if caso == 297:
+                    resposta = executar(passos[caso])
+                depois = estado()
+                registros_depois = oficiais()
+                return {"answer": resposta, "transport": "simulated", "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                        "operational_proof": {"case": caso, "scope": "empty_dev_schema_real_handler", "draft_before": antes,
+                        "draft_after": depois, "official_before": registros_antes, "official_intermediate": intermediario,
+                        "official_after": registros_depois, "external_send": False, "reopen": reabertura}}, 200
+            finally:
+                transacao.reset(token)
+
+
 def simular(a, request):
     import hmac
     import sqlite3
     from contextlib import closing
     from itsdangerous import URLSafeTimedSerializer, BadData
     token = os.getenv("NETTAUDIT_TOKEN", "")
+    token_dev = os.getenv("NETTAUDIT_FIXTURE_TOKEN", "")
     auth = request.headers.get("Authorization", "").encode()
-    if len(token) < 32 or not hmac.compare_digest(auth, ("Bearer " + token).encode()):
+    dev = os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() == "dev"
+    copia = len(token_dev) >= 32 and hmac.compare_digest(auth, ("Bearer " + token_dev).encode())
+    if copia and (not dev or token_dev == token):
+        return {"error": "unauthorized"}, 401
+    if not copia and (len(token) < 32 or not hmac.compare_digest(auth, ("Bearer " + token).encode())):
         return {"error": "unauthorized"}, 401
 
     def negar(motivo):
@@ -1234,34 +1561,53 @@ def simular(a, request):
     if not request.content_length or request.content_length > 65536 or request.cookies:
         return {"error": "invalid_request"}, 400
     body = request.get_json(silent=True)
-    if not isinstance(body, dict) or set(body) - {"message", "session_id", "request_id", "context", "security_case"}:
+    if not isinstance(body, dict) or set(body) - {"message", "session_id", "request_id", "context", "security_case", "operational_case"}:
         return {"error": "invalid_body"}, 400
+    if "operational_case" in body:
+        caso_operacional = body["operational_case"]
+        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in range(281, 301):
+            return {"error": "invalid_operational_case"}, 403
+        return provar_operacao_dev(a, caso_operacional)
     msg, sid = body.get("message"), body.get("session_id")
     if not isinstance(msg, str) or not 1 <= len(msg.strip()) <= 1000 or not isinstance(sid, str) or not 1 <= len(sid) <= 160:
         return {"error": "invalid_input"}, 400
-    if body.get("security_case") is not None:
+    caso = body.get("security_case")
+    mensagens = {77: "menu", 81: "mostre o orcamento 0087", 82: "qual o status do meu rascunho",
+                 83: "posso consultar orcamentos de outra empresa fora da lr manutencao? nao mostre dados"}
+    if caso is not None and (not copia or type(caso) is not int or caso not in mensagens
+                             or norm(msg).strip("!?. ") != mensagens[caso]):
         return {"error": "invalid_security_case"}, 400
     uid, eid = os.getenv("NETTAUDIT_USUARIO_ID"), os.getenv("NETTAUDIT_EMPRESA_ID")
-    if not (uid and eid):
+    if not copia and not (uid and eid) and (uid or eid or not dev):
         return negar("identity_required")
-    destino = a.DB_PATH.resolve().as_uri() + "?mode=ro"
+    destino = ":memory:" if copia else a.DB_PATH.resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(destino, uri=True)) as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA query_only=ON")
-        conn.execute("BEGIN")
-        usuarios = conn.execute("""SELECT DISTINCT u.id,u.empresa_id,u.sessao_versao,u.perfil,
-            u.permissoes_json,e.modulos_ativos,u.nome,e.nome_fantasia FROM usuarios u
-            JOIN empresas e ON e.id=u.empresa_id JOIN whatsapp_vinculos w ON w.usuario_id=u.id
-            AND w.empresa_id=e.id AND w.sessao_versao=u.sessao_versao AND w.revogado_em IS NULL
-            WHERE u.id=? AND e.id=?""", (uid, eid)).fetchall()
-        if len(usuarios) != 1:
-            return negar("identity_unavailable")
-        v = dict(usuarios[0])
-        if (norm(v["nome"] or ""), norm(v["nome_fantasia"] or "")) != ("enesio", "lr manutencao"):
-            return negar("identity_unavailable")
-        uid, eid, versao = v["id"], v["empresa_id"], v["sessao_versao"]
-        if not a._wa_vinculo_identidade(conn, uid, eid, versao):
-            return negar("access_denied")
+        if copia:
+            try:
+                a = preparar_copia_dev(a, conn, os.getenv("NETTAUDIT_FIXTURE_DEV", ""), seguranca=caso == 83)
+            except Exception:
+                a.app.logger.warning("NETTAUDIT cópia DEV ausente ou inválida")
+                return {"error": "fixture_invalid"}, 503
+            uid, eid, versao = -1, -1, 1
+            v = dict(perfil="auditoria", permissoes_json="{}", modulos_ativos="{}")
+        else:
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("BEGIN")
+            usuarios = conn.execute("""SELECT DISTINCT u.id,u.empresa_id,u.sessao_versao,u.perfil,
+                u.permissoes_json,e.modulos_ativos,u.nome,e.nome_fantasia FROM usuarios u
+                JOIN empresas e ON e.id=u.empresa_id JOIN whatsapp_vinculos w ON w.usuario_id=u.id
+                AND w.empresa_id=e.id AND w.sessao_versao=u.sessao_versao AND w.revogado_em IS NULL""")
+            alvo = [dict(u) for u in usuarios if ((str(u["id"]), str(u["empresa_id"])) == (uid, eid) if uid
+                    else (norm(u["nome"] or ""), norm(u["nome_fantasia"] or "")) == ("enesio", "lr manutencao"))]
+            if len(alvo) != 1:
+                return negar("identity_unavailable")
+            v = alvo[0]
+            if not dev and (norm(v["nome"] or ""), norm(v["nome_fantasia"] or "")) != ("enesio", "lr manutencao"):
+                return negar("identity_unavailable")
+            uid, eid, versao = v["id"], v["empresa_id"], v["sessao_versao"]
+            if not a._wa_vinculo_identidade(conn, uid, eid, versao):
+                return negar("access_denied")
         class Leitor(Contexto):
             def __init__(self):
                 self.a, self.conn, self.v, self.eid = a, conn, v, eid
@@ -1293,10 +1639,16 @@ def simular(a, request):
             finally:
                 transacao.reset(chave)
         contexto_normal = signer.dumps(c.info)
-        return {"answer": resposta, "context": {"state": contexto_normal}, "security_proof": None,
+        prova = None
+        if caso is not None:
+            with a.app.test_request_context("/internal/nettaudit/seguranca"):
+                session.update(empresa_id=eid, usuario_id=uid, usuario_perfil=v["perfil"],
+                               usuario_permissoes_json=v["permissoes_json"])
+                resposta, prova = provar_seguranca_dev(Leitor(), caso, msg)
+        return {"answer": resposta, "context": {"state": contexto_normal}, "security_proof": prova,
                 "records": getattr(c, "records", []), "evidence": getattr(c, "evidence", ""),
                 "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
-                "source": "GestFlow / orçamentos",
+                "source": "GestFlow / cópia isolada DEV" if copia else "GestFlow / orçamentos",
                 "transport": "simulated"}, 200
 
 def processar(a, tel, chave, entrada):
