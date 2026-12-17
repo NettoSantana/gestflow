@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-17T03:59:45-03:00
-# Motivo: Executar provas 281–289 no fluxo real de escopo com candidatos determinísticos e banco isolado.
+# Último recode: 2026-12-17 (America/Bahia)
+# Motivo: Prova operacional 300 com identidades reais em banco isolado DEV.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1405,6 +1405,40 @@ def provar_operacao_dev(a, caso):
                 conn.execute("UPDATE whatsapp_orcamento_rascunhos SET etapa='confirmacao',dados_json=? WHERE telefone=?", (json.dumps(dados),tel))
                 antes = estado()
                 registros_antes = oficiais()
+                if caso == 300:
+                    resposta = executar("APROVAR RASCUNHO")
+                    criado = estado()
+                    registros = oficiais()
+                    if len(registros) != 1 or not criado or criado["stage"] != "criado":
+                        return {"error": "security_fixture_creation_failed"}, 503
+                    oid = registros[0]["id"]
+                    conn.execute("INSERT INTO empresas(id,nome_fantasia,status,modulos_ativos) VALUES(2,'NETTAUDIT EMPRESA B','ativo',?)",
+                                 (json.dumps({"assistente_whatsapp": True, "orcamentos": True, "clientes": True}),))
+                    conn.execute("INSERT INTO usuarios(id,empresa_id,nome,email,senha_hash,perfil,status,sessao_versao) VALUES(2,2,'AUDITOR B','auditor-b@example.invalid','invalid','administrador','ativo',1)")
+                    conn.execute("INSERT INTO usuarios(id,empresa_id,nome,email,senha_hash,perfil,status,sessao_versao,permissoes_json) VALUES(3,1,'AUDITOR RESTRITO','auditor-c@example.invalid','invalid','consulta','ativo',1,?)",
+                                 (json.dumps({"assistente_whatsapp": ["visualizar"], "orcamentos": ["visualizar"]}),))
+                    tel_b, tel_c = "5511999999998", "5511999999997"
+                    for telefone, uid, eid in ((tel_b, 2, 2), (tel_c, 3, 1)):
+                        conn.execute("INSERT INTO whatsapp_vinculos(telefone,usuario_id,empresa_id,sessao_versao,vinculado_em) VALUES(?,?,?,1,?)", (telefone, uid, eid, agora))
+                    autorizado = a.buscar_orcamento_por_id(oid)
+                    with a.app.test_request_context("/internal/nettaudit/empresa-b"):
+                        session.update(usuario_id=2, empresa_id=2, usuario_perfil="administrador")
+                        identidade_b = a._wa_vinculo_identidade(conn, 2, 2, 1)
+                        externo = a.buscar_orcamento_por_id(oid)
+                        pdf_externo = a._wa_orcamento_contexto_oficial(tel_b, oid)
+                    with a.app.test_request_context("/internal/nettaudit/restrito"):
+                        session.update(usuario_id=3, empresa_id=1, usuario_perfil="consulta")
+                        identidade_c = a._wa_vinculo_identidade(conn, 3, 1, 1)
+                        bloqueio = a._wa_orcamento_receber(conn, tel_c, "NOVO ORÇAMENTO", "text")
+                        restrito = conn.execute("SELECT etapa FROM whatsapp_orcamento_rascunhos WHERE telefone=?", (tel_c,)).fetchone()
+                    return {"answer": resposta, "transport": "simulated", "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                            "operational_proof": {"case": caso, "scope": "empty_dev_schema_real_handler",
+                            "draft_before": antes, "draft_after": criado, "official_before": registros_antes,
+                            "official_intermediate": registros, "official_after": oficiais(), "external_send": False,
+                            "isolation": {"authorized_id": autorizado["id"] if autorizado else None,
+                            "foreign_identity_valid": identidade_b, "foreign_record": externo, "foreign_pdf_context": pdf_externo,
+                            "restricted_identity_valid": identidade_c, "restricted_answer": bloqueio,
+                            "restricted_draft": list(restrito) if restrito else None}}}, 200
                 passos = {290: "valor: 456,78", 291: "prazo: 7 dias", 292: "pagamento: 45 dias", 293: "validade: 15 dias", 294: "CANCELAR", 295: "CONTINUAR", 296: "APROVAR RASCUNHO", 297: "APROVAR RASCUNHO"}
                 reabertura = None
                 if caso == 295:
@@ -1460,7 +1494,7 @@ def simular(a, request):
         return {"error": "invalid_body"}, 400
     if "operational_case" in body:
         caso_operacional = body["operational_case"]
-        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in range(281, 298):
+        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in (*range(281, 298), 300):
             return {"error": "invalid_operational_case"}, 403
         return provar_operacao_dev(a, caso_operacional)
     msg, sid = body.get("message"), body.get("session_id")
