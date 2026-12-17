@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-17 America/Bahia
-# Motivo: Caso 298 gera PDF oficial no DEV isolado, sem envio externo.
+# Último recode: 2026-12-17T07:37:35.039Z
+# Motivo: prova 299 com áudio WAV real e aprovação textual em DEV isolado.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1362,6 +1362,53 @@ def provar_operacao_dev(a, caso):
                 inicial = estado()
                 if not inicial or inicial["stage"] != "cliente":
                     return {"error": "draft_start_failed"}, 503
+                if caso == 299:
+                    import base64
+                    import hashlib
+                    import io
+                    import wave
+                    if os.getenv("NETTAUDIT_AUDIO_ENABLED") != "1":
+                        return {"error": "audio_cost_not_enabled"}, 403
+                    encoded = os.getenv("NETTAUDIT_AUDIO_299_BASE64", "")
+                    if not encoded or len(encoded) > 5500000:
+                        return {"error": "audio_fixture_unavailable"}, 422
+                    try:
+                        audio = base64.b64decode(encoded, validate=True)
+                        with wave.open(io.BytesIO(audio), "rb") as wav:
+                            duration = wav.getnframes() / wav.getframerate()
+                        if not 0 < duration <= 30:
+                            raise ValueError("audio duration")
+                        api = str(getattr(a.config, "OPENAI_API_KEY", "") or os.getenv("OPENAI_API_KEY", "")).strip()
+                        if not api:
+                            return {"error": "audio_api_unavailable"}, 422
+                        contexto = a._wa_audio_contexto(conn, tel)
+                        texto = a._wa_audio_transcrever_bytes(audio, "audio/wav", api)
+                        campos = a._wa_audio_interpretar(texto, contexto[1], api)
+                        if campos.pop("modulo", "") != "orcamentos":
+                            raise ValueError("audio module")
+                        marcador = a._wa_orcamento_receber(conn, tel, "", "audio", campos_audio=campos)
+                        if not marcador.startswith("__WA_ORCAMENTO_IA__:"):
+                            raise ValueError("audio scope marker")
+                        revisao = a._wa_orcamento_ia_resolver(tel, marcador.split(":", 1)[1])
+                        if estado()["stage"] != "escopo_revisao":
+                            raise ValueError("audio scope review")
+                        previa = executar("APROVAR ESCOPO")
+                        antes = estado()
+                        registros_antes = oficiais()
+                        if antes["stage"] != "confirmacao" or registros_antes:
+                            raise ValueError("audio draft incomplete")
+                        resposta = executar("APROVAR RASCUNHO")
+                        middle = oficiais()
+                        repeticao = executar("APROVAR RASCUNHO")
+                        return {"answer": resposta, "transport": "simulated", "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                                "operational_proof": {"case": caso, "scope": "empty_dev_schema_real_handler",
+                                "draft_before": antes, "draft_after": estado(), "official_before": registros_antes,
+                                "official_intermediate": middle, "official_after": oficiais(), "external_send": False,
+                                "audio_fixture": {"sha256": hashlib.sha256(audio).hexdigest(), "duration": duration,
+                                "transcript": texto, "fields": campos, "review": revisao, "preview": previa,
+                                "approval": "APROVAR RASCUNHO", "repeat": repeticao, "transport": "openai_audio_bytes"}}}, 200
+                    except (ValueError, TypeError, KeyError, OSError, wave.Error, EOFError) as exc:
+                        return {"error": "audio_proof_failed", "detail": type(exc).__name__}, 422
                 if 281 <= caso <= 289:
                     fontes = {
                         281: ("Identificação literal TESTE OPERACIONAL. Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL."),
@@ -1518,7 +1565,7 @@ def simular(a, request):
         return {"error": "invalid_body"}, 400
     if "operational_case" in body:
         caso_operacional = body["operational_case"]
-        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in (*range(281, 299), 300):
+        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in range(281, 301):
             return {"error": "invalid_operational_case"}, 403
         return provar_operacao_dev(a, caso_operacional)
     msg, sid = body.get("message"), body.get("session_id")
