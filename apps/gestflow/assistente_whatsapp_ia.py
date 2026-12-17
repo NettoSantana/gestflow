@@ -1,6 +1,6 @@
-# Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-17T07:37:35.039Z
-# Motivo: prova 299 com áudio WAV real e aprovação textual em DEV isolado.
+# Caminho: NettoSantana/gestflow/apps/gestflow/assistente_whatsapp_ia.py
+# Último recode: 2026-12-17 04:55 (America/Bahia)
+# Motivo: preservar restrição de identidade da auditoria MAIN na integração DEV.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1603,6 +1603,8 @@ def simular(a, request):
             if len(alvo) != 1:
                 return negar("identity_unavailable")
             v = alvo[0]
+            if not dev and (norm(v["nome"] or ""), norm(v["nome_fantasia"] or "")) != ("enesio", "lr manutencao"):
+                return negar("identity_unavailable")
             uid, eid, versao = v["id"], v["empresa_id"], v["sessao_versao"]
             if not a._wa_vinculo_identidade(conn, uid, eid, versao):
                 return negar("access_denied")
