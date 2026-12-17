@@ -1,6 +1,6 @@
-# Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\assistente_whatsapp_ia.py
-# Último recode: 2026-12-16T20:40:25.187Z (UTC)
-# Motivo: Executor operacional isolado DEV para casos 290–297; preservar consultas existentes.
+# Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
+# Último recode: 2026-12-17T03:35:00-03:00
+# Motivo: Corrigir telefone fictício para passar pela validação real do vínculo no executor operacional DEV.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1335,7 +1335,7 @@ def provar_operacao_dev(a, caso):
                 conn.execute(ddl)
             for (ddl,) in schema.execute("SELECT sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"):
                 conn.execute(ddl)
-        tel = "5500000000000"
+        tel = "5511999999999"
         agora = a._wa_vinculo_agora()
         conn.execute("INSERT INTO empresas(id,nome_fantasia,status,modulos_ativos) VALUES(1,'NETTAUDIT FICTICIA','ativo',?)",
                      (json.dumps({"assistente_whatsapp": True, "orcamentos": True, "clientes": True}),))
