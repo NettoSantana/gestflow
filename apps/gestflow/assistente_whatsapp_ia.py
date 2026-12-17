@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-17T03:35:00-03:00
-# Motivo: Corrigir telefone fictício para passar pela validação real do vínculo no executor operacional DEV.
+# Último recode: 2026-12-17T03:56:09-03:00
+# Motivo: Provar persistência do rascunho 295 após fechar e reabrir banco isolado DEV.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1323,12 +1323,16 @@ def provar_seguranca_dev(c, caso, mensagem):
 def provar_operacao_dev(a, caso):
     """Executa o fluxo real sobre esquema DEV vazio, sem dados comerciais ou transporte."""
     import sqlite3
-    from contextlib import closing
+    from contextlib import closing, ExitStack
+    from tempfile import TemporaryDirectory
     if os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() != "dev":
         return {"error": "dev_required"}, 403
     if not a._wa_vinculo_habilitado():
         return {"error": "operational_identity_unavailable"}, 503
-    with closing(sqlite3.connect(":memory:")) as conn:
+    with ExitStack() as recursos:
+        pasta = recursos.enter_context(TemporaryDirectory(prefix="nettaudit-")) if caso == 295 else None
+        destino = os.path.join(pasta, "prova.sqlite3") if pasta else ":memory:"
+        conn = recursos.enter_context(closing(sqlite3.connect(destino)))
         conn.row_factory = sqlite3.Row
         with closing(sqlite3.connect(a.DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)) as schema:
             for (ddl,) in schema.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL"):
@@ -1363,7 +1367,22 @@ def provar_operacao_dev(a, caso):
                 antes = estado()
                 registros_antes = oficiais()
                 passos = {290: "valor: 456,78", 291: "prazo: 7 dias", 292: "pagamento: 45 dias", 293: "validade: 15 dias", 294: "CANCELAR", 295: "CONTINUAR", 296: "APROVAR RASCUNHO", 297: "APROVAR RASCUNHO"}
-                resposta = executar(passos[caso])
+                reabertura = None
+                if caso == 295:
+                    conn.commit()
+                    conn.close()
+                    conn = recursos.enter_context(closing(sqlite3.connect(destino)))
+                    conn.row_factory = sqlite3.Row
+                    reabertura = {"database": "temporary_disk", "draft_read_after_reopen": estado()}
+                    with a.app.test_request_context("/internal/nettaudit/retomada"):
+                        session.update(usuario_id=1, empresa_id=1, usuario_perfil="administrador")
+                        token_reaberto = transacao.set(Unidade(conn))
+                        try:
+                            resposta = executar(passos[caso])
+                        finally:
+                            transacao.reset(token_reaberto)
+                else:
+                    resposta = executar(passos[caso])
                 intermediario = oficiais()
                 if caso == 297:
                     resposta = executar(passos[caso])
@@ -1372,7 +1391,7 @@ def provar_operacao_dev(a, caso):
                 return {"answer": resposta, "transport": "simulated", "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
                         "operational_proof": {"case": caso, "scope": "empty_dev_schema_real_handler", "draft_before": antes,
                         "draft_after": depois, "official_before": registros_antes, "official_intermediate": intermediario,
-                        "official_after": registros_depois, "external_send": False}}, 200
+                        "official_after": registros_depois, "external_send": False, "reopen": reabertura}}, 200
             finally:
                 transacao.reset(token)
 
