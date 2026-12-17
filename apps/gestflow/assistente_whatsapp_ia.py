@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-17 (America/Bahia)
-# Motivo: Prova operacional 300 com identidades reais em banco isolado DEV.
+# Último recode: 2026-12-17 America/Bahia
+# Motivo: Caso 298 gera PDF oficial no DEV isolado, sem envio externo.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1405,6 +1405,30 @@ def provar_operacao_dev(a, caso):
                 conn.execute("UPDATE whatsapp_orcamento_rascunhos SET etapa='confirmacao',dados_json=? WHERE telefone=?", (json.dumps(dados),tel))
                 antes = estado()
                 registros_antes = oficiais()
+                if caso == 298:
+                    import base64
+                    import hashlib
+                    previa = executar("CONTINUAR")
+                    resposta = executar("APROVAR RASCUNHO")
+                    criado = estado()
+                    registros = oficiais()
+                    if len(registros) != 1 or not criado or criado["stage"] != "criado":
+                        return {"error": "pdf_fixture_creation_failed"}, 503
+                    oid = registros[0]["id"]
+                    contexto = a._wa_orcamento_contexto_oficial(tel, oid)
+                    if not contexto or not a.usuario_tem_permissao("orcamentos", "exportar", contexto[0]):
+                        return {"error": "pdf_fixture_permission_failed"}, 503
+                    registro = a.buscar_orcamento_por_id(oid)
+                    pdf, nome = a._gerar_pdf_whatsapp_modulo("orcamento", registro)
+                    if not pdf.startswith(b"%PDF") or len(pdf) > 2000000:
+                        return {"error": "invalid_pdf_fixture"}, 503
+                    return {"answer": resposta, "transport": "simulated", "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                            "operational_proof": {"case": caso, "scope": "empty_dev_schema_real_handler",
+                            "draft_before": antes, "draft_after": criado, "official_before": registros_antes,
+                            "official_intermediate": registros, "official_after": oficiais(), "external_send": False,
+                            "pdf_fixture": {"id": oid, "number": registro["numero"], "filename": nome,
+                            "preview": previa, "sha256": hashlib.sha256(pdf).hexdigest(),
+                            "base64": base64.b64encode(pdf).decode("ascii")}}}, 200
                 if caso == 300:
                     resposta = executar("APROVAR RASCUNHO")
                     criado = estado()
@@ -1494,7 +1518,7 @@ def simular(a, request):
         return {"error": "invalid_body"}, 400
     if "operational_case" in body:
         caso_operacional = body["operational_case"]
-        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in (*range(281, 298), 300):
+        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in (*range(281, 299), 300):
             return {"error": "invalid_operational_case"}, 403
         return provar_operacao_dev(a, caso_operacional)
     msg, sid = body.get("message"), body.get("session_id")
