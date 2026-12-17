@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-17T06:49:44.098Z
-# Motivo: DEV - bloquear prazos e quantidades não confirmados no escopo WhatsApp.
+# Último recode: 2026-12-17T03:59:45-03:00
+# Motivo: DEV - permitir candidato determinístico de auditoria no resolvedor real de escopo, sem chamadas externas.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -2983,7 +2983,9 @@ def _wa_orcamento_compromissos_verificados(escopo: str, fonte: str) -> bool:
     return True
 
 
-def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
+def _wa_orcamento_ia_resolver(remetente: str, token: str, *, candidato_auditoria: str | None = None) -> str:
+    if candidato_auditoria is not None and (os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() != "dev" or wa_agentes.transacao.get() is None):
+        raise ValueError("Candidato de auditoria restrito à transação DEV")
     if not _wa_vinculo_habilitado():
         return ""
 
@@ -3020,9 +3022,9 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str) -> str:
     row, dados = atual
     contexto = dados.get("escopo_contexto", "")
     rodada = int(dados.get("escopo_rodada", 0))
-    resposta = None
+    resposta = {"tipo": "escopo", "texto": candidato_auditoria} if candidato_auditoria is not None else None
     api_key = str(getattr(config, "OPENAI_API_KEY", "") or os.environ.get("OPENAI_API_KEY", "")).strip()
-    for tentativa in range(1, 3) if api_key else ():
+    for tentativa in range(1, 3) if api_key and candidato_auditoria is None else ():
         motivo = "resposta_invalida"
         try:
             gerar = bool(dados.get("escopo_gerar")) or rodada >= 6 or tentativa == 2
