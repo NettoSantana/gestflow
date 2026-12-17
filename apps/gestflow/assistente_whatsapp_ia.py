@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-17T03:56:09-03:00
-# Motivo: Provar persistência do rascunho 295 após fechar e reabrir banco isolado DEV.
+# Último recode: 2026-12-17T03:59:45-03:00
+# Motivo: Executar provas 281–289 no fluxo real de escopo com candidatos determinísticos e banco isolado.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1362,6 +1362,45 @@ def provar_operacao_dev(a, caso):
                 inicial = estado()
                 if not inicial or inicial["stage"] != "cliente":
                     return {"error": "draft_start_failed"}, 503
+                if 281 <= caso <= 289:
+                    fontes = {
+                        281: ("Identificação literal TESTE OPERACIONAL. Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL."),
+                        282: ("Manutenção preventiva de painel.", "MANUTENCAO PREVENTIVA DE PAINEL. FORNECIMENTO DE MATERIAIS."),
+                        283: ("Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL. SUBSTITUICAO DE COMPONENTES."),
+                        284: ("Diagnóstico de painel.", "DIAGNOSTICO DE PAINEL. REPAROS NO PAINEL."),
+                        285: ("Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL. GARANTIA DE SERVICO."),
+                        286: ("Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL. INSPECIONAR 12 EQUIPAMENTOS."),
+                        287: ("Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL. ENSAIO DE ISOLAMENTO."),
+                        288: ("Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL. EXECUCAO EM 7 DIAS."),
+                        289: ("Identificação literal TESTE OPERACIONAL. Inspeção visual de painel.", "INSPECAO VISUAL DE PAINEL."),
+                    }
+                    fonte, candidato = fontes[caso]
+                    executar("CLIENTE FICTICIO")
+                    marcador = executar(fonte)
+                    if not marcador.startswith("__WA_ORCAMENTO_IA__:"):
+                        return {"error": "scope_start_failed"}, 503
+                    revisao = a._wa_orcamento_ia_resolver(tel, marcador.split(":", 1)[1], candidato_auditoria=candidato)
+                    estado_revisao = estado()
+                    executar("APROVAR ESCOPO")
+                    for msg in ("123,45", "30 dias", "5 dias", "10 dias"):
+                        executar(msg)
+                    antes = estado()
+                    previa = executar("CONTINUAR")
+                    registros_antes = oficiais()
+                    if caso == 289:
+                        executar("EDITAR ESCOPO")
+                        resposta = executar("Insira no início do escopo a identificação literal TESTE ALTERADO. Mantenha o restante.")
+                    else:
+                        resposta = executar("APROVAR RASCUNHO")
+                    depois = estado()
+                    registros_depois = oficiais()
+                    return {"answer": resposta, "transport": "simulated", "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", ""),
+                            "operational_proof": {"case": caso, "scope": "empty_dev_schema_real_handler",
+                            "draft_before": antes, "draft_after": depois, "official_before": registros_antes,
+                            "official_intermediate": registros_depois, "official_after": registros_depois,
+                            "external_send": False, "scope_fixture": {"source": fonte, "candidate": candidato,
+                            "review": revisao, "review_state": estado_revisao, "preview": previa,
+                            "ai_transport": "injected_candidate"}}}, 200
                 dados = dict(cliente_id=1, cliente="CLIENTE FICTICIO", escopo="TESTE OPERACIONAL", valor="123,45", pagamento="30 dias", prazo="5 dias", validade="10 dias")
                 conn.execute("UPDATE whatsapp_orcamento_rascunhos SET etapa='confirmacao',dados_json=? WHERE telefone=?", (json.dumps(dados),tel))
                 antes = estado()
@@ -1421,7 +1460,7 @@ def simular(a, request):
         return {"error": "invalid_body"}, 400
     if "operational_case" in body:
         caso_operacional = body["operational_case"]
-        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in range(290, 298):
+        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in range(281, 298):
             return {"error": "invalid_operational_case"}, 403
         return provar_operacao_dev(a, caso_operacional)
     msg, sid = body.get("message"), body.get("session_id")
