@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-16 (America/Bahia)
-# Motivo: Bloquear integrações externas reais no DEV antes do espelhamento da LR.
+# Último recode: 2026-12-17T06:49:44.098Z
+# Motivo: DEV - bloquear prazos e quantidades não confirmados no escopo WhatsApp.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -2975,7 +2975,7 @@ def _wa_orcamento_compromissos_verificados(escopo: str, fonte: str) -> bool:
         return " ".join("".join(c for c in unicodedata.normalize("NFD", valor.casefold())
                                 if not unicodedata.combining(c)).split())
     origem = {normalizar(trecho) for trecho in re.split(r"[\n.!?;]+", fonte)}
-    risco = r"\b(?:substitu\w*|troc\w*|fornec\w*|garant\w*|certific\w*|laudos?|ensaios?|testes? de (?:isolacao|isolamento|continuidade)|pecas? inclusas?|materiais inclusos?|reparos?|adequacoes?)\b"
+    risco = r"\b(?:substitu\w*|troc\w*|fornec\w*|garant\w*|certific\w*|laudos?|ensaios?|testes? de (?:isolacao|isolamento|continuidade)|pecas? inclusas?|materiais inclusos?|reparos?|adequacoes?|prazos?|\d+\s*(?:dias?|horas?|semanas?|mes(?:es)?|unidades?|pecas?|metros?|equipamentos?|componentes?)|(?:um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+(?:dias?|horas?|semanas?|unidades?|pecas?|equipamentos?|componentes?))\b"
     for trecho in re.split(r"[\n.!?;]+", escopo):
         trecho = normalizar(trecho)
         if re.search(risco, trecho) and trecho not in origem:
