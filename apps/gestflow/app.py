@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-17T03:59:45-03:00
-# Motivo: DEV - permitir candidato determinístico de auditoria no resolvedor real de escopo, sem chamadas externas.
+# Último recode: 2026-12-17 07:34:18 UTC
+# Motivo: reutilizar transcrição real de bytes de áudio na prova operacional 299.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -4000,6 +4000,12 @@ def _wa_baixar_midia(media_id: str, phone_id: str, documento=False):
 
 def _wa_audio_transcrever(media_id: str, phone_id: str, api_key: str) -> str:
     audio,mime=_wa_baixar_midia(media_id,phone_id)
+    return _wa_audio_transcrever_bytes(audio, mime, api_key)
+
+
+def _wa_audio_transcrever_bytes(audio: bytes, mime: str, api_key: str) -> str:
+    if not isinstance(audio, bytes) or not 0 < len(audio) <= 4 * 1024 * 1024:
+        raise ValueError("áudio inválido ou acima de 4 MB")
     extensoes={"audio/ogg":"ogg","audio/opus":"ogg","application/ogg":"ogg","audio/mpeg":"mp3","audio/mp4":"m4a","audio/wav":"wav","audio/x-wav":"wav","audio/webm":"webm"}
     fronteira = "gestflow-" + secrets.token_hex(16)
     corpo = bytearray()
