@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-18 07:02:48 UTC
-# Motivo: substituir a descrição completa com título durante a revisão sem duplicar o escopo.
+# Último recode: 2026-12-18 07:47 UTC
+# Motivo: validar o conjunto de campos comerciais antes de atualizar o rascunho.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -3596,6 +3596,11 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
     if tipo == "text":
         comando = _WA_ORCAMENTO_OPCOES.get(etapa, {}).get(comando, comando)
         intencao = wa_agentes.intencao_rascunho(texto)
+        if intencao == "ambiguo":
+            return "Informe o campo e o novo conteúdo. Nada foi alterado."
+        if intencao == "consultar_mao":
+            return ("Não tenho um valor separado de mão de obra nos campos comerciais. "
+                    "Valor global do rascunho: " + str(dados.get("valor") or "não informado"))
         if intencao == "orientar":
             return ("Para montar a proposta, preciso de cliente, serviço, valor, pagamento, prazo e validade. "
                     + _WA_ORCAMENTO_PERGUNTAS.get(etapa, "Envie CONTINUAR para ver a etapa atual."))
@@ -3973,6 +3978,12 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
                 salvar(etapa)
                 return "*Escopo para revisão*\n" + dados["escopo"] + "\n\n8 — Aprovar escopo"
             return avancar_comercial()
+        comercial = wa_agentes.edicao_comercial(texto)
+        if comercial == "":
+            return "Confira os campos e envie novamente. Nada foi alterado."
+        if comercial:
+            texto = comercial
+            comando = texto.casefold()
         edicao = wa_agentes.edicao_orcamento(texto)
         if edicao:
             campo, entrada = edicao
@@ -4020,7 +4031,13 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
                 alteracoes = {}
                 break
             campo = campos[m.group(1).casefold()]
-            conteudo = m.group(2)
+            conteudo = m.group(2).strip()
+            if campo in alteracoes or not conteudo:
+                return "Informe um conteúdo por campo. Nada foi alterado."
+            if campo == "validade" and not _wa_orcamento_validade(conteudo):
+                return perguntas["validade"]
+            if campo == "prazo" and re.match(r"^(?:-|0+\b)", conteudo):
+                return perguntas["prazo"]
             if campo == "valor":
                 monetario = re.sub(r"\s+rea(?:is|l)\s*$", "", re.sub(r"^\s*R\$\s*", "", conteudo, flags=re.IGNORECASE), flags=re.IGNORECASE).strip()
                 if not re.fullmatch(r"(?:[0-9]{1,9}|[0-9]{1,3}(?:\.[0-9]{3}){1,2})(?:,[0-9]{1,2})?", monetario):
