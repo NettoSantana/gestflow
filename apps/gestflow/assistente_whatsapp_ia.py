@@ -1,6 +1,6 @@
 # Caminho: NettoSantana/gestflow/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-18 07:08:49 UTC
-# Motivo: integrar DEV 9cadff6d e manter a restrição de identidade da auditoria MAIN.
+# Último recode: 2026-12-18 07:51:25 UTC
+# Motivo: interpretar alterações comerciais conjuntas, números por extenso e exclusão de cancelados.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -870,6 +870,8 @@ class Contexto:
                 return ("Posso criar, revisar e consultar orçamentos. Informe cliente, serviço, valor, pagamento, "
                         "prazo e validade. Você confere a prévia antes de aprovar."), None
             if etapa and etapa not in ("aprovado", "cliente_envio") and intencao:
+                if tipo == "text" and intencao == "ambiguo" and hasattr(a, "app"):
+                    return esclarecer_edicao(a, texto), None
                 if tipo != "text":
                     return "Envie o comando de revisão ou retomada por texto.", None
                 self.travar()
@@ -1245,8 +1247,98 @@ def criacao_orcamento(t):
         and not re.search(r"\b(?:pdf|gerador|converter|transformar|os|ordem de servico)\b", t))
 
 
+def numero_comercial(texto):
+    t = re.sub(r"\s+rea(?:is|l)$", "", norm(texto))
+    if not re.fullmatch(r"[a-z ]+", t):
+        return texto
+    unidades = "zero um dois tres quatro cinco seis sete oito nove dez onze doze treze quatorze quinze dezesseis dezessete dezoito dezenove".split()
+    pequenos = {v: i for i, v in enumerate(unidades)}
+    pequenos.update(uma=1, duas=2, catorze=14)
+    for i, d in enumerate("vinte trinta quarenta cinquenta sessenta setenta oitenta noventa".split(), 2):
+        pequenos[d] = i * 10
+        for u in unidades[1:10]:
+            pequenos[d + " e " + u] = i * 10 + pequenos[u]
+
+    def grupo(s):
+        if s in pequenos:
+            return pequenos[s]
+        if s == "cem":
+            return 100
+        h, _, resto = s.partition(" e ")
+        for i, nome in enumerate("cento duzentos trezentos quatrocentos quinhentos seiscentos setecentos oitocentos novecentos".split(), 1):
+            if h == nome and (pequenos.get(resto) or (i > 1 and s == h)):
+                return i * 100 + pequenos.get(resto, 0)
+        return None
+
+    partes = re.fullmatch(r"(?:(.+) )?mil(?: (?:e )?(.+))?", t)
+    if partes:
+        mil = grupo(partes[1] or "um")
+        resto = grupo(partes[2] or "zero")
+        if mil and resto is not None:
+            return str(mil * 1000 + resto)
+    n = grupo(t)
+    return str(n) if n is not None else texto
+
+
+class SugestaoComercial:
+    MODELO = {"campo": ""}
+    REGRAS = ("Identifique somente o campo solicitado entre valor, prazo, pagamento e validade. "
+              "Se ambíguo, devolva campo vazio. Não forneça valores.")
+
+
+def esclarecer_edicao(a, texto):
+    # A IA pode sugerir uma pergunta, nunca escrever na ficha.
+    try:
+        campo = extrair(a, SugestaoComercial, texto, {})["campo"]
+        if campo in ("valor", "pagamento", "prazo", "validade"):
+            return f"Você quer alterar {campo}? Envie {campo} seguido do novo conteúdo. Nada foi alterado."
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError):
+        pass
+    return "Qual campo deseja alterar? Informe valor, pagamento, prazo ou validade e o novo conteúdo. Nada foi alterado."
+
+
+def edicao_comercial(texto):
+    original = texto.strip().rstrip(". ")
+    campo = r"(?:valor(?: global| total)?|prazo(?: de entrega)?|entrega|validade|pagamento|condi[çc][aã]o de pagamento)"
+    verbo = r"(?:mud[ae]|alter[ae]|ajuste|corrija|corrigindo|troque|atualize|edite)"
+    inicio = rf"(?:{verbo}[, ]+\s*(?:(?:s[oó]|apenas) )?)?(?:[oa] )?"
+    if re.match(rf"^{verbo} (?:o )?or[çc]amento (?:pra|para) (?:R\$|[0-9])", original, re.I):
+        original = re.sub(r"or[çc]amento", "valor", original, count=1, flags=re.I)
+    original = re.sub(r"^corrigindo,\s*", "corrigindo ", original, flags=re.I)
+    partes = re.split(rf"[\n;]+|(?:,\s*|\s+e\s+)(?={inicio}{campo}\b)", original, flags=re.I)
+    resultado = []
+    for parte in partes:
+        m = re.fullmatch(rf"{inicio}({campo})(?: d[oa] (?:or[çc]amento|proposta|rascunho))?"
+                         r"(?:\s*:\s*|\s+(?:(?:para|pra|por|em|certo [ée]|[ée])\s+)?)(.+)", parte.strip(), re.I)
+        if not m:
+            return "" if resultado else None
+        nome = norm(m[1]).split()[0]
+        nome = {"condicao": "pagamento", "entrega": "prazo"}.get(nome, nome)
+        valor = m[2].strip().rstrip(". ")
+        if re.search(r"\b(?:e|mas)\s+(?:n[aã]o|aprove|cancele|confirme|(?:[oa] )?(?:cliente|escopo))\b", valor, re.I):
+            return ""
+        if not valor or re.fullmatch(r"para|pra|por|em", valor, re.I):
+            return ""
+        if nome == "valor":
+            valor = numero_comercial(valor)
+        elif nome in ("prazo", "validade"):
+            dias = re.fullmatch(r"(.+?) (dias?(?: úteis| corridos?)?)", valor, re.I)
+            if dias:
+                valor = numero_comercial(dias[1]) + " " + dias[2]
+        resultado.append(nome + ": " + valor)
+    return "\n".join(resultado)
+
+
 def intencao_rascunho(texto):
     t = norm(texto).rstrip(".!? ")
+    if re.match(r"^nao (?:e pra|e para|quero|vamos) (?:fechar|aprovar|alterar|mudar|cancelar|confirmar)\b", t):
+        return "pausar"
+    if re.match(r"^(?:quanto ficou|qual (?:e )?o valor).*mao de obra", t):
+        return "consultar_mao"
+    if re.match(r"^(?:muda|mude|altere|ajuste|troque) (?:isso|isto|aquilo)\b", t):
+        return "ambiguo"
+    if re.match(r"^(?:muda|mude|altere|ajuste|corrigindo|troque|atualize|edite)\b", t) and edicao_comercial(texto) is not None:
+        return "comercial"
     if re.fullmatch(r"(?:retomar|retome|continuar|continue|voltar|volte)(?: (?:ao |a |o )?(?:meu )?(?:rascunho|orcamento))?", t):
         return "continuar"
     if re.fullmatch(r"(?:mostre|mostrar|ver|exibir|exiba|como ficou)(?: como ficou)? (?:o |meu )?(?:orcamento|rascunho|escopo|previa)(?: atual)?", t):
@@ -1288,6 +1380,8 @@ def edicao_orcamento(texto):
 
 
 def _normalizar_consulta_orcamento(t):
+    t = re.sub(r"\b(?:sem contar|excluindo|exceto|desconsiderando) (?:os )?cancelados?\b", "sem cancelados", t)
+    t = re.sub(r"\s+(?:eu )?ja fiz[?!.]*$", "", t)
     t = re.sub(r"\borcamneto(s?)\b", r"orcamento\1", t)
     return re.sub(r"\bqt([oa]s)\b", r"quant\1", t)
 
