@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-17 07:34:18 UTC
-# Motivo: reutilizar transcrição real de bytes de áudio na prova operacional 299.
+# Último recode: 2026-12-17 23:58:22 UTC
+# Motivo: corrigir intenções, revisão do escopo e edições contextuais de orçamentos no WhatsApp.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -3088,7 +3088,7 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str, *, candidato_auditoria
             restrito = not _wa_orcamento_compromissos_verificados(escopo_bruto, fonte)
             if restrito:
                 app.logger.warning("[WA_ORCAMENTO_IA] escopo_restrito=compromisso_nao_confirmado")
-                escopo_bruto = str(dados.get("escopo") or contexto)
+                escopo_bruto = contexto
                 if not _wa_orcamento_compromissos_verificados(escopo_bruto, fonte):
                     escopo_bruto = ""
             dados["escopo"] = "".join(c for c in unicodedata.normalize("NFD", escopo_bruto.upper()) if not unicodedata.combining(c))
@@ -3098,7 +3098,9 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str, *, candidato_auditoria
             dados.pop("escopo_pergunta", None)
             if not dados["escopo"]:
                 etapa = "escopo"
-                dados["escopo_pergunta"] = "Confirme somente as atividades e os fornecimentos incluídos no serviço."
+                dados["escopo_reentrada"] = True
+                dados["escopo_pergunta"] = ("Não consegui validar a descrição. Escreva em uma frase o serviço incluído, "
+                                             "por exemplo, ‘Emissão de laudo de SPDA’. Um simples SIM não define o serviço.")
                 mensagem = dados["escopo_pergunta"]
             elif resposta and dados.get("escopo_audio_direto") and not restrito:
                 etapa, mensagem = _wa_orcamento_proxima_etapa(dados)
@@ -3565,6 +3567,18 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
 
     if tipo == "text":
         comando = _WA_ORCAMENTO_OPCOES.get(etapa, {}).get(comando, comando)
+        acao = wa_agentes.acao_orcamento(comando)
+        if acao == "cancelar" and etapa not in {"criado", "cliente_envio", "aprovado"}:
+            comando = "cancelar"
+        elif acao == "aprovar":
+            if etapa == "confirmacao" and "escopo" not in comando:
+                comando = "aprovar rascunho"
+            elif etapa == "escopo_revisao" and "escopo" in comando:
+                comando = "aprovar escopo"
+            elif etapa not in {"criado", "cliente_envio", "aprovado"}:
+                return "Confira a etapa atual com CONTINUAR antes de aprovar."
+        elif acao == "gerar" and etapa in {"escopo", "escopo_revisao"}:
+            comando = "gerar escopo"
     if comando == "cancelar":
         if dados.get("orcamento_id"):
             return "O orçamento oficial já foi criado e não pode ser cancelado por este comando. Envie NOVO ORÇAMENTO para iniciar outro."
@@ -3595,10 +3609,21 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         contexto = str(dados.get("escopo_contexto") or dados.get("escopo") or "")
         if substituir:
             contexto = ""
+        if not gerar and not extraido:
+            texto = re.sub(r"^(?:(?:por favor|quero que voc[eê])[, ]+)?(?:gere|gerar|elabore|faça|monte|refaça|reescreva|melhore) "
+                           r"(?:um |o )?escopo(?: profissional| t[eé]cnico)?(?: para| de| sobre| com)?[ :,\n]+", "", texto, flags=re.I).strip()
+            if not texto:
+                return "Descreva o serviço ou envie GERAR ESCOPO."
+            if substituir:
+                dados.pop("escopo_fonte_original", None)
+        if not gerar:
+            dados.pop("escopo_reentrada", None)
+            if not extraido:
+                dados.pop("escopo_audio_direto", None)
         if gerar and not contexto:
             return "Descreva o serviço antes de gerar o escopo."
         if not gerar:
-            if len(texto) > 2500 or len(contexto) + len(texto) + 1 > 12000:
+            if len(texto) > (12000 if extraido else 2500) or len(contexto) + len(texto) + 1 > 12000:
                 return "Resuma os ajustes ou envie GERAR ESCOPO."
             contexto = (contexto + "\n" + texto).strip()
             if not extraido:
@@ -3647,7 +3672,12 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             return menu_clientes(dados["_clientes_opcoes"])
         dados.pop("_clientes_opcoes", None)
         dados.update(cliente_id=int(rows[0]["id"]), cliente=rows[0]["nome"])
-        escopo_audio = dados.pop("_escopo_audio", "") or (dados.get("escopo_contexto", "") if dados.get("escopo") else "")
+        escopo_audio = dados.pop("_escopo_audio", "")
+        retorno = dados.pop("_retorno_cliente", None)
+        if retorno in {"escopo", "escopo_revisao"} and not escopo_audio:
+            salvar(retorno)
+            return "Cliente: " + dados["cliente"] + "\n" + (("*Escopo para revisão*\n" + dados["escopo"] +
+                    "\n8 — Aprovar escopo") if retorno == "escopo_revisao" else perguntas["escopo"])
         if escopo_audio:
             return preparar_escopo(escopo_audio, substituir=True, extraido=True)
         if dados.get("escopo"):
@@ -3683,7 +3713,10 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
         escopo_audio = campos_audio.get("escopo", "")
         if etapa == "cliente" or campos_audio.get("cliente"):
             if escopo_audio:
-                dados["_escopo_audio"] = escopo_audio
+                anterior = str(dados.get("escopo_contexto") or dados.get("escopo") or "")
+                dados["_escopo_audio"] = (anterior + "\n" + escopo_audio).strip()
+            elif etapa in {"escopo", "escopo_revisao"}:
+                dados["_retorno_cliente"] = etapa
             busca = campos_audio.get("cliente", "")
             if busca:
                 return preencher_cliente(busca)
@@ -3831,9 +3864,35 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             salvar("criado")
             return "__WA_ORCAMENTO_CLIENTE__:" + str(orcamento_id)
         return _WA_ORCAMENTO_ACOES_OFICIAL
+    if etapa in {"cliente","escopo","escopo_revisao","valor","pagamento","prazo","validade","confirmacao"}:
+        edicao = wa_agentes.edicao_orcamento(texto)
+        if edicao:
+            campo, entrada = edicao
+            if campo == "cliente":
+                if etapa != "cliente":
+                    dados["_retorno_cliente"] = etapa
+                if entrada:
+                    return preencher_cliente(entrada)
+                salvar("cliente")
+                return perguntas["cliente"]
+            if campo == "escopo":
+                if etapa == "cliente":
+                    return perguntas["cliente"]
+                if entrada:
+                    return preparar_escopo(entrada, substituir=True)
+                if dados.get("escopo"):
+                    salvar("escopo_revisao")
+                    return "*Escopo atual*\n" + dados["escopo"] + "\nDescreva os ajustes ou digite 8 para manter."
+                return perguntas["escopo"]
+            if etapa == "cliente":
+                return perguntas["cliente"]
+            if not entrada and etapa in {"escopo","escopo_revisao"}:
+                return "Informe o campo e o novo conteúdo juntos, por exemplo, valor: 1500."
+            texto = campo + ": " + entrada if entrada else "editar " + campo
+            comando = texto.casefold()
     if etapa == "cliente":
         return preencher_cliente(texto, escolha_numerica=(tipo == "text"))
-    if etapa in {"valor","pagamento","prazo","validade","confirmacao"}:
+    if etapa in {"valor","pagamento","prazo","validade","confirmacao","escopo","escopo_revisao"}:
         campos = {"valor":"valor","pagamento":"pagamento","prazo":"prazo","entrega":"prazo","validade":"validade"}
         edicao = re.fullmatch(r"editar\s+(valor|pagamento|prazo|entrega|validade)", comando)
         if edicao:
@@ -3863,6 +3922,9 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             alteracoes[campo] = conteudo
         if alteracoes:
             dados.update(alteracoes)
+            if etapa in {"escopo","escopo_revisao"}:
+                salvar(etapa)
+                return "Dados comerciais atualizados. Envie CONTINUAR para retomar o escopo."
             return avancar_comercial()
     if etapa == "valor":
         valor = re.sub(r"\s+rea(?:is|l)\s*$", "", re.sub(r"^\s*R\$\s*", "", texto, flags=re.IGNORECASE), flags=re.IGNORECASE).strip()
@@ -3880,6 +3942,18 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
     if etapa in {"escopo", "escopo_revisao"}:
         if comando in {"aprovar rascunho","aprovar escopo"}:
             return "Descreva o serviço antes de aprovar."
+        aceite = re.fullmatch(r"(?:sim[, ]*)?(?:confirmados?|confirmadas?|confirmo|isso mesmo|ok|sim)[.! ]*", comando)
+        if dados.get("escopo_reentrada") or dados.get("escopo_pergunta") == "Confirme somente as atividades e os fornecimentos incluídos no serviço.":
+            if aceite or comando == "gerar escopo":
+                return "Digite a descrição literal do serviço para revisão. A descrição anterior não passou na validação."
+            dados.pop("escopo_pergunta", None)
+            return preparar_escopo(texto, substituir=True)
+        if aceite:
+            if etapa == "escopo_revisao":
+                return "Para aprovar o escopo, digite 8."
+            if dados.get("escopo_contexto"):
+                return preparar_escopo("", gerar=True)
+            return perguntas["escopo"]
         identificacao = _wa_orcamento_identificacao(texto) if comando != "gerar escopo" else ""
         if identificacao:
             anterior = str(dados.get("identificacao") or "")
