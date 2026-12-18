@@ -1,6 +1,6 @@
 # Caminho: NettoSantana/gestflow/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-17 04:55 (America/Bahia)
-# Motivo: preservar restrição de identidade da auditoria MAIN na integração DEV.
+# Último recode: 2026-12-18 00:28:23 UTC
+# Motivo: integrar edição contextual de orçamentos e preservar a restrição de identidade da auditoria MAIN.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -856,6 +856,25 @@ class Contexto:
                 anterior = dict(self.info)
             self.salvar(dict(m="menu", fluxo_suspenso=anterior) if anterior else {"m": "menu"})
             return MENU, None
+        livre = m in ("", "menu", "orc_menu", "orc_consulta") and "financeiro" not in ctx["etapas"]
+        if tipo in ("text", "audio") and livre:
+            etapa = ctx["etapas"].get("orcamentos")
+            acao = acao_orcamento(texto)
+            if tipo == "audio" and (acao in {"aprovar", "cancelar"} or re.search(
+                    r"\b(?:aprovar|confirmar|cancelar|enviar|aprovo|confirmo)\b", t)):
+                return "Use texto para aprovar, cancelar ou enviar.", None
+            if criacao_orcamento(t):
+                if etapa:
+                    return "Já existe uma operação em andamento. Envie CONTINUAR ou CANCELAR.", None
+                if m in ("orc_menu", "orc_consulta"):
+                    m = "menu"
+            elif etapa and (acao or edicao_orcamento(texto)) and not (tipo == "audio" and etapa in ("aprovado", "cliente_envio")):
+                self.travar()
+                if m:
+                    self.salvar({})
+                return a._wa_orcamento_receber(self.conn, self.tel, texto, "text"), None
+            elif tipo == "audio" and etapa in ("escopo", "escopo_revisao") and t in ("sim", "sim, confirmados", "confirmados", "ok"):
+                return "Envie GERAR ESCOPO ou aprove o escopo por texto.", None
         if tipo == "text" and consulta_textual(t, m):
             resultado = consulta_segura(self, t, m)
             if resultado is not None:
@@ -984,7 +1003,7 @@ class Contexto:
                 return a._wa_orcamento_receber(self.conn, self.tel, texto, "text"), None
             pedido_global = re.search(r"\b(?:orcamento|proposta)\b", t) and not re.search(
                 r"\b(?:gerador|orcamentista|composicao de custos|calcul\w*|simul\w*)\b", t)
-            if not ctx["etapas"] and pedido_global and re.search(r"\b(?:novo|nova|criar|crie|elabor\w*|faz\w*|faca|mont\w*|prepar\w*)\b", t):
+            if not ctx["etapas"] and pedido_global and (criacao_orcamento(t) or re.search(r"\b(?:novo|nova|criar|crie|elabor\w*|faz\w*|faca|mont\w*|prepar\w*)\b", t)):
                 self.exigir("orcamentos", "criar")
                 if api and t not in ("novo orcamento", "criar orcamento", "nova proposta"):
                     campos = a._wa_audio_interpretar(texto, ctx, api)
@@ -1197,7 +1216,43 @@ class Contexto:
 
 
 
+def criacao_orcamento(t):
+    return bool(re.match(
+        r"^(?:por favor[, ]+)?(?:(?:eu )?(?:quero|preciso|gostaria de|vamos|pode|poderia|me ajude a) )?"
+        r"(?:(?:criar|crie|elaborar|elabore|fazer|faca|montar|monte|preparar|prepare|gerar|gere|emitir|emita) )?"
+        r"(?:um |uma |o |a |de um |de uma )?(?:nov[oa] )?(?:orcamento|proposta)\b", t)
+        and re.search(r"\b(?:novo|nova|quero|preciso|gostaria|criar|crie|elaborar|elabore|fazer|faca|montar|monte|preparar|prepare|gerar|gere|emitir|emita)\b", t)
+        and not re.search(r"\b(?:pdf|gerador|converter|transformar|os|ordem de servico)\b", t))
+
+
+def acao_orcamento(texto):
+    t = norm(texto).strip("!., ")
+    t = re.sub(r"^por favor[, ]+|[, ]+por favor$", "", t)
+    if re.fullmatch(r"(?:(?:pode|quero|vamos) )?(?:cancelar|cancele|cancela|descartar|descarte)(?: (?:o |este |esse )?(?:rascunho|orcamento em andamento))?", t):
+        return "cancelar"
+    if re.fullmatch(r"(?:(?:pode|quero) )?(?:aprovar|aprovo|aprove|aprova)(?: (?:o |este |esse )?(?:rascunho|orcamento|escopo))?", t):
+        return "aprovar"
+    if re.fullmatch(r"(?:(?:pode|quero) )?(?:gerar|gere|elaborar|elabore|montar|monte) (?:o )?escopo(?: agora)?", t):
+        return "gerar"
+    return ""
+
+
+def edicao_orcamento(texto):
+    match = re.fullmatch(
+        r"\s*(?:por favor[, ]+)?(?:(?:quero|pode|preciso|vamos) )?"
+        r"(?:alterar?|altere|editar?|edite|mudar?|mude|trocar?|troque|ajustar?|ajuste|atualizar?|atualize|corrigir|corrija|substituir|substitua)"
+        r"\s+(?:[oa] )?(cliente|escopo|valor(?: global| total)?|(?:condi[çc][aã]o de )?pagamento|prazo(?: de entrega)?|entrega|validade)"
+        r"(?: d[oa] (?:or[çc]amento|proposta|rascunho))?(?:(?:\s*:\s*|\s+(?:para|pra|por|em)\s+)(.+?))?\s*",
+        texto, re.I)
+    if not match:
+        return None
+    campo = norm(match[1]).split()[0]
+    return {"condicao": "pagamento", "entrega": "prazo"}.get(campo, campo), (match[2] or "").strip()
+
+
 def consulta_textual(t, m):
+    if criacao_orcamento(t) or acao_orcamento(t) or edicao_orcamento(t):
+        return False
     if m == "orc_consulta":
         return not re.match(r"^(?:novo|criar|gerador|converter|transformar) ", t)
     if m in ("", "menu", "orc_menu") and re.match(
