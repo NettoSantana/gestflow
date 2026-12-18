@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-17 23:58:22 UTC
-# Motivo: corrigir intenções, revisão do escopo e edições contextuais de orçamentos no WhatsApp.
+# Último recode: 2026-12-18 00:25:18 UTC
+# Motivo: zerar o contador de rodadas ao iniciar a edição do escopo pelo WhatsApp (NETTAUDIT 289).
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -3881,6 +3881,7 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
                 if entrada:
                     return preparar_escopo(entrada, substituir=True)
                 if dados.get("escopo"):
+                    dados["escopo_rodada"] = 0
                     salvar("escopo_revisao")
                     return "*Escopo atual*\n" + dados["escopo"] + "\nDescreva os ajustes ou digite 8 para manter."
                 return perguntas["escopo"]
