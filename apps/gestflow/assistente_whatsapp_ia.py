@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-17 23:58:22 UTC
-# Motivo: corrigir intenções, revisão do escopo e edições contextuais de orçamentos no WhatsApp.
+# Último recode: 2026-12-18 00:59:38 UTC
+# Motivo: separar comandos, dados comerciais e revisão do escopo na conversa de orçamento.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -520,6 +520,7 @@ class Contexto:
             if not st and not sem and re.search(r"\b(?:aprovados?|pendentes?|abertos?|cancelados?|finalizados?|enviados?)\b", t):
                 return "Situação não configurada. Disponíveis: " + ", ".join(nomes.values())
             texto = re.sub(r"\b(?:do|de|deste|desse|neste|este|nesse|esse) mes(?: passado| anterior)?\b", "", t)
+            texto = re.sub(r"\b(?:do|da) (?:ultim[oa]|mais recente) (?:orcamento|proposta)\b", "", texto)
             texto = re.sub(r"\btenho\b|\bde (?:maior|menor) valor\b", "", texto)
             texto = re.sub(r"\b(?:sem|no total)\b.*", "", texto)
             texto = re.sub(r"\bem (?!orcamentos?\b).*", "", texto)
@@ -863,6 +864,24 @@ class Contexto:
             if tipo == "audio" and (acao in {"aprovar", "cancelar"} or re.search(
                     r"\b(?:aprovar|confirmar|cancelar|enviar|aprovo|confirmo)\b", t)):
                 return "Use texto para aprovar, cancelar ou enviar.", None
+            intencao = intencao_rascunho(texto)
+            if intencao == "orientar" and not etapa:
+                return ("Posso criar, revisar e consultar orçamentos. Informe cliente, serviço, valor, pagamento, "
+                        "prazo e validade. Você confere a prévia antes de aprovar."), None
+            if etapa and etapa not in ("aprovado", "cliente_envio") and intencao:
+                if tipo != "text":
+                    return "Envie o comando de revisão ou retomada por texto.", None
+                self.travar()
+                if m:
+                    self.salvar({})
+                return a._wa_orcamento_receber(self.conn, self.tel, texto, "text"), None
+            if tipo == "text" and etapa == "cliente" and criacao_orcamento(t):
+                nome = re.fullmatch(r".*?\b(?:orçamento|orcamento|proposta)\s+para\s+(?:a |o )?([^,.;\n]{1,100})[.!]?", texto, re.I)
+                if nome and not re.search(r"\b(?:referente|incluindo|valor|serviço)\b", nome[1], re.I):
+                    self.travar()
+                    if m:
+                        self.salvar({})
+                    return a._wa_orcamento_receber(self.conn, self.tel, nome[1], "text"), None
             if criacao_orcamento(t):
                 if etapa:
                     return "Já existe uma operação em andamento. Envie CONTINUAR ou CANCELAR.", None
@@ -1225,6 +1244,23 @@ def criacao_orcamento(t):
         and not re.search(r"\b(?:pdf|gerador|converter|transformar|os|ordem de servico)\b", t))
 
 
+def intencao_rascunho(texto):
+    t = norm(texto).rstrip(".!? ")
+    if re.fullmatch(r"(?:retomar|retome|continuar|continue|voltar|volte)(?: (?:ao |a |o )?(?:meu )?(?:rascunho|orcamento))?", t):
+        return "continuar"
+    if re.fullmatch(r"(?:mostre|mostrar|ver|exibir|exiba|como ficou)(?: como ficou)? (?:o |meu )?(?:orcamento|rascunho|escopo|previa)(?: atual)?", t):
+        return "continuar"
+    if re.match(r"^(?:nao (?:aprov|confirm|cancel|ger)|aguarde\b)", t):
+        return "pausar"
+    if re.fullmatch(r"(?:quais (?:informacoes|dados) (?:voce precisa|sao necessarios|faltam)|o que (?:precisa|voce consegue fazer|voce faz)|ajuda)", t):
+        return "orientar"
+    if re.fullmatch(r"(?:gere|gerar|refaca|elabore|monte) (?:um |o )?escopo(?: profissional| tecnico)?(?: para (?:esse|este) servico)?", t):
+        return "gerar"
+    if re.match(r"^(?:retire|remova|exclua|retirar|remover|excluir|inclua|adicione|insira|acrescente|identificacao literal)\b", t):
+        return "revisar"
+    return ""
+
+
 def acao_orcamento(texto):
     t = norm(texto).strip("!., ")
     t = re.sub(r"^por favor[, ]+|[, ]+por favor$", "", t)
@@ -1240,14 +1276,14 @@ def acao_orcamento(texto):
 def edicao_orcamento(texto):
     match = re.fullmatch(
         r"\s*(?:por favor[, ]+)?(?:(?:quero|pode|preciso|vamos) )?"
-        r"(?:alterar?|altere|editar?|edite|mudar?|mude|trocar?|troque|ajustar?|ajuste|atualizar?|atualize|corrigir|corrija|substituir|substitua)"
+        r"(?:volte|voltar|alterar?|altere|editar?|edite|mudar?|mude|trocar?|troque|ajustar?|ajuste|atualizar?|atualize|corrigir|corrija|substituir|substitua)"
         r"\s+(?:[oa] )?(cliente|escopo|valor(?: global| total)?|(?:condi[çc][aã]o de )?pagamento|prazo(?: de entrega)?|entrega|validade)"
         r"(?: d[oa] (?:or[çc]amento|proposta|rascunho))?(?:(?:\s*:\s*|\s+(?:para|pra|por|em)\s+)(.+?))?\s*",
         texto, re.I)
     if not match:
         return None
     campo = norm(match[1]).split()[0]
-    return {"condicao": "pagamento", "entrega": "prazo"}.get(campo, campo), (match[2] or "").strip()
+    return {"condicao": "pagamento", "entrega": "prazo"}.get(campo, campo), (match[2] or "").strip().rstrip(".").strip()
 
 
 def consulta_textual(t, m):
