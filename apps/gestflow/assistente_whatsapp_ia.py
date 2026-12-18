@@ -1,6 +1,6 @@
 # Caminho: NettoSantana/gestflow/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-18 00:28:23 UTC
-# Motivo: integrar edição contextual de orçamentos e preservar a restrição de identidade da auditoria MAIN.
+# Último recode: 2026-12-18 07:08:49 UTC
+# Motivo: integrar DEV 9cadff6d e manter a restrição de identidade da auditoria MAIN.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -309,7 +309,7 @@ class Contexto:
                 "validade": r"validade|proposta valida", "início": r"condicoes de inicio|prazo de (?:entrega|execucao)|inicio dos servicos",
                 "materiais": r"materiais (?:inclusos|incluidos|fornecidos|e componentes)|fornecimento (?:de|dos) materiais|^\d+[.)]? fornecimento$",
                 "serviços": r"servicos (?:inclusos|incluidos|previstos|contemplados)|valor contempla|servico contempla|escopo dos servicos|objetivo do servico|escopo contempla",
-                "escopo": r"objetivo|objeto|descricao dos servicos|escopo tecnico|recuperacao estrutural|manutencao preventiva",
+                "escopo": r"objetivo|objeto|descricao dos servicos|escopo tecnico|^escopo\s*[:–-]|recuperacao estrutural|manutencao preventiva",
                 "garantia": r"garantia", "exclusões": r"exclusoes|nao inclus|nao estao incl|fora do escopo",
                 "responsabilidades": r"responsabilidades? (?:do|da)|a cargo d|por conta d|obrigacoes d",
                 "outra informação": r"placa (?:do|de) (?:veiculo|caminhao)",
@@ -368,6 +368,7 @@ class Contexto:
         return "\n".join(resposta + (achados or ["Não localizei evidência complementar verificável."]))
 
     def consulta_orcamento_texto(self, t, m):
+        t = _normalizar_consulta_orcamento(t)
         from datetime import datetime, timedelta
         from decimal import Decimal
         q = dict(self.info.get("consulta") or {}) if m == "orc_consulta" else {}
@@ -520,6 +521,7 @@ class Contexto:
             if not st and not sem and re.search(r"\b(?:aprovados?|pendentes?|abertos?|cancelados?|finalizados?|enviados?)\b", t):
                 return "Situação não configurada. Disponíveis: " + ", ".join(nomes.values())
             texto = re.sub(r"\b(?:do|de|deste|desse|neste|este|nesse|esse) mes(?: passado| anterior)?\b", "", t)
+            texto = re.sub(r"\b(?:do|da) (?:ultim[oa]|mais recente) (?:orcamento|proposta)\b", "", texto)
             texto = re.sub(r"\btenho\b|\bde (?:maior|menor) valor\b", "", texto)
             texto = re.sub(r"\b(?:sem|no total)\b.*", "", texto)
             texto = re.sub(r"\bem (?!orcamentos?\b).*", "", texto)
@@ -863,6 +865,24 @@ class Contexto:
             if tipo == "audio" and (acao in {"aprovar", "cancelar"} or re.search(
                     r"\b(?:aprovar|confirmar|cancelar|enviar|aprovo|confirmo)\b", t)):
                 return "Use texto para aprovar, cancelar ou enviar.", None
+            intencao = intencao_rascunho(texto)
+            if intencao == "orientar" and not etapa:
+                return ("Posso criar, revisar e consultar orçamentos. Informe cliente, serviço, valor, pagamento, "
+                        "prazo e validade. Você confere a prévia antes de aprovar."), None
+            if etapa and etapa not in ("aprovado", "cliente_envio") and intencao:
+                if tipo != "text":
+                    return "Envie o comando de revisão ou retomada por texto.", None
+                self.travar()
+                if m:
+                    self.salvar({})
+                return a._wa_orcamento_receber(self.conn, self.tel, texto, "text"), None
+            if tipo == "text" and etapa == "cliente" and criacao_orcamento(t):
+                nome = re.fullmatch(r".*?\b(?:orçamento|orcamento|proposta)\s+para\s+(?:a |o )?([^,.;\n]{1,100})[.!]?", texto, re.I)
+                if nome and not re.search(r"\b(?:referente|incluindo|valor|serviço)\b", nome[1], re.I):
+                    self.travar()
+                    if m:
+                        self.salvar({})
+                    return a._wa_orcamento_receber(self.conn, self.tel, nome[1], "text"), None
             if criacao_orcamento(t):
                 if etapa:
                     return "Já existe uma operação em andamento. Envie CONTINUAR ou CANCELAR.", None
@@ -1225,6 +1245,23 @@ def criacao_orcamento(t):
         and not re.search(r"\b(?:pdf|gerador|converter|transformar|os|ordem de servico)\b", t))
 
 
+def intencao_rascunho(texto):
+    t = norm(texto).rstrip(".!? ")
+    if re.fullmatch(r"(?:retomar|retome|continuar|continue|voltar|volte)(?: (?:ao |a |o )?(?:meu )?(?:rascunho|orcamento))?", t):
+        return "continuar"
+    if re.fullmatch(r"(?:mostre|mostrar|ver|exibir|exiba|como ficou)(?: como ficou)? (?:o |meu )?(?:orcamento|rascunho|escopo|previa)(?: atual)?", t):
+        return "continuar"
+    if re.match(r"^(?:nao (?:aprov|confirm|cancel|ger)|aguarde\b)", t):
+        return "pausar"
+    if re.fullmatch(r"(?:quais (?:informacoes|dados) (?:voce precisa|sao necessarios|faltam)|o que (?:precisa|voce consegue fazer|voce faz)|ajuda)", t):
+        return "orientar"
+    if re.fullmatch(r"(?:gere|gerar|refaca|elabore|monte) (?:um |o )?escopo(?: profissional| tecnico)?(?: para (?:esse|este) servico)?", t):
+        return "gerar"
+    if re.match(r"^(?:retire|remova|exclua|retirar|remover|excluir|inclua|adicione|insira|acrescente|identificacao literal)\b", t):
+        return "revisar"
+    return ""
+
+
 def acao_orcamento(texto):
     t = norm(texto).strip("!., ")
     t = re.sub(r"^por favor[, ]+|[, ]+por favor$", "", t)
@@ -1240,17 +1277,23 @@ def acao_orcamento(texto):
 def edicao_orcamento(texto):
     match = re.fullmatch(
         r"\s*(?:por favor[, ]+)?(?:(?:quero|pode|preciso|vamos) )?"
-        r"(?:alterar?|altere|editar?|edite|mudar?|mude|trocar?|troque|ajustar?|ajuste|atualizar?|atualize|corrigir|corrija|substituir|substitua)"
+        r"(?:volte|voltar|alterar?|altere|editar?|edite|mudar?|mude|trocar?|troque|ajustar?|ajuste|atualizar?|atualize|corrigir|corrija|substituir|substitua)"
         r"\s+(?:[oa] )?(cliente|escopo|valor(?: global| total)?|(?:condi[çc][aã]o de )?pagamento|prazo(?: de entrega)?|entrega|validade)"
         r"(?: d[oa] (?:or[çc]amento|proposta|rascunho))?(?:(?:\s*:\s*|\s+(?:para|pra|por|em)\s+)(.+?))?\s*",
         texto, re.I)
     if not match:
         return None
     campo = norm(match[1]).split()[0]
-    return {"condicao": "pagamento", "entrega": "prazo"}.get(campo, campo), (match[2] or "").strip()
+    return {"condicao": "pagamento", "entrega": "prazo"}.get(campo, campo), (match[2] or "").strip().rstrip(".").strip()
+
+
+def _normalizar_consulta_orcamento(t):
+    t = re.sub(r"\borcamneto(s?)\b", r"orcamento\1", t)
+    return re.sub(r"\bqt([oa]s)\b", r"quant\1", t)
 
 
 def consulta_textual(t, m):
+    t = _normalizar_consulta_orcamento(t)
     if criacao_orcamento(t) or acao_orcamento(t) or edicao_orcamento(t):
         return False
     if m == "orc_consulta":
@@ -1375,6 +1418,176 @@ def provar_seguranca_dev(c, caso, mensagem):
     return resposta, prova
 
 
+# Somente mensagens fixas. O cliente da API não controla a entrada do simulador.
+_CONVERSAS_DEV = {
+    301: ["Bom dia"],
+    302: ["O que você consegue fazer?"],
+    303: ["Quero fazer um orçamento."],
+    304: ["Quais informações você precisa?"],
+    305: ["Quero fazer um orçamento para a APTAR."],
+    307: ["Preciso elaborar um laudo de SPDA."],
+    308: ["Gere um escopo profissional para esse serviço."],
+    309: ["Inclua inspeção visual, medição de continuidade elétrica e elaboração de relatório técnico."],
+    310: ["Os materiais necessários serão fornecidos pelo cliente."],
+    312: ["Sim, confirmados.","8"],
+    313: ["R$ 3.500,00","Faturado 30 dias","10 dias úteis","15 dias"],
+    314: ["Altere o valor para R$ 4.200,00."],
+    315: ["Mude o pagamento para 50% de entrada e 50% na entrega."],
+    316: ["Troque o prazo para 12 dias úteis."],
+    317: ["Altere a validade para 30 dias."],
+    318: ["3","4200"],
+    319: ["Troque o cliente para outro cliente cadastrado."],
+    320: ["Troque o cliente para TESTE GF 1512 Q73"],
+    321: ["Volte o cliente para APTAR."],
+    322: ["Inclua a entrega do relatório em PDF."],
+    323: ["Retire a informação referente ao fornecimento de materiais."],
+    324: ["Insira no início do escopo a identificação literal TESTE HOMOLOGACAO GESTFLOW. Mantenha o restante."],
+    325: ["Mostre como ficou o orçamento."],
+    326: ["2","TESTE HOMOLOGACAO GESTFLOW. Elaboração de laudo de SPDA com inspeção visual, medição de continuidade elétrica e elaboração e entrega do relatório técnico em PDF."],
+    328: ["Pode aprovar o orçamento."],
+    329: ["Pode aprovar o orçamento."],
+    333: ["Pode aprovar o orçamento.","Pode aprovar o orçamento."],
+    335: ["Quero cancelar."],
+    336: ["Pode cancelar o rascunho."],
+    337: ["Descartar rascunho."],
+    338: ["Cancelar."],
+    339: ["Continuar."],
+    340: ["Retomar meu orçamento."],
+    341: ["Menu"],
+    342: ["Voltar."],
+    344: ["Menu","Continuar","Cancelar"],
+    351: ["Mostre todos os orçamentos."],
+    352: ["Liste os orçamentos da APTAR."],
+    353: ["Qual foi o último orçamento?"],
+    354: ["Qual o valor total dos orçamentos da APTAR?"],
+    355: ["Mostre os detalhes do último orçamento."],
+    356: ["Quais orçamentos estão pendentes?"],
+    357: ["Quais foram aprovados?"],
+    358: ["Qual foi o orçamento de maior valor?"],
+    359: ["Quantos orçamentos tenho cadastrados?"],
+    360: ["Qual o valor total dos orçamentos deste mês?"],
+    361: ["Mostre os orcamentos da APTAR"],
+    362: ["Qtos orçamentos tenho?"],
+    363: ["Liste os orçamnetos da APTAR"],
+    364: ["Liste os orçamentos da empresa XYZINEXISTENTEZZ."],
+    365: ["Valor global 4200, pagamento faturado em 30 dias.","APTAR"],
+    366: ["Pode aprovar o orçamento."],
+    367: ["Não aprove o orçamento."],
+    368: ["Gerar escopo.","Gerar escopo."],
+    369: ["15 dias"],
+    373: ["TESTE HOMOLOGACAO GESTFLOW. Limpeza interna de um painel elétrico."],
+    374: ["CANCELAR","Continuar"],
+}
+
+
+def _provar_conversa_dev(a, conn, tel, caso, estado, oficiais):
+    import sqlite3
+    import zlib
+    from contextlib import closing
+    from datetime import date
+    from types import SimpleNamespace
+
+    class Conversa(Contexto):
+        def __init__(self, servico, banco, eid):
+            self.a, self.conn, self.eid, self.tel = servico, banco, eid, tel
+            self.info, self.v, self.mods = {}, {}, {"orcamentos": True, "clientes": True}
+            self.versao = (None, servico._wa_vinculo_agora())
+
+        def salvar(self, dados):
+            self.info = dados
+
+        def travar(self):
+            # SQLite em memória privado desta requisição.
+            if self.conn is not conn and self.eid != -1:
+                raise PermissionError
+
+    passos = _CONVERSAS_DEV[caso]
+    respostas = []
+    prova = {"case": caso, "scope": "empty_dev_schema_real_handler", "external_send": False,
+             "official_before": oficiais(), "steps": passos, "answers": respostas}
+    if 351 <= caso <= 364:
+        # 54 registros sintéticos, seis da APTAR. Nenhum dado do MAIN.
+        rows = [[i, f"ORC-2026-{i:04}", "APTAR" if i <= 6 else "CLIENTE TESTE",
+                 "Pendente" if i % 2 else "Aprovado", "2026-12-10", str(i * 100)] for i in range(1, 55)]
+        docs = {"54": {"observacoes": "ESCOPO: INSPECAO VISUAL DO PAINEL", "modo_apresentacao": "global"}}
+        payload = base64.b64encode(zlib.compress(json.dumps(dict(rows=rows, docs=docs)).encode()))
+        with closing(sqlite3.connect(":memory:")) as consulta:
+            consulta.row_factory = sqlite3.Row
+            adaptador = preparar_copia_dev(a, consulta, payload, seguranca=True)
+            adaptador.hoje_empresa = lambda: date(2026, 12, 17)
+            leitor = Conversa(adaptador, consulta, -1)
+            if caso in (356, 357):
+                consulta_segura(leitor, "mostre todos os orcamentos", "")
+            for msg in passos:
+                t = norm(msg).strip("!?. ")
+                respostas.append(consulta_segura(leitor, t, leitor.info.get("m", "")) if consulta_textual(t, leitor.info.get("m", "")) else "Consulta não reconhecida")
+            prova.update(query=leitor.info.get("consulta", {}), rows=len(getattr(leitor, "records", [])))
+    else:
+        conn.execute("UPDATE clientes SET nome='APTAR' WHERE id=1")
+        conn.execute("INSERT INTO clientes(id,empresa_id,nome,status) VALUES(2,1,'TESTE GF 1512 Q73','ativo')")
+        dados = dict(cliente_id=1, cliente="APTAR", escopo="LAUDO DE SPDA.\nOS MATERIAIS NECESSARIOS SERAO FORNECIDOS PELO CLIENTE.",
+                     valor="3.500,00", pagamento="Faturado 30 dias", prazo="10 dias úteis", validade="15 dias")
+        etapa = "confirmacao"
+        if caso in (301, 302, 303):
+            conn.execute("DELETE FROM whatsapp_orcamento_rascunhos WHERE telefone=?", (tel,))
+        else:
+            if caso in (304, 305, 365, 366):
+                dados, etapa = {}, "cliente"
+            elif caso in (307, 308, 309, 310, 312, 368, 373):
+                dados, etapa = {"cliente_id": 1, "cliente": "APTAR"}, "escopo"
+                if caso not in (307, 373):
+                    dados["escopo_contexto"] = dados["escopo_fonte_original"] = "Laudo de SPDA."
+            elif caso == 313:
+                etapa = "valor"
+                for campo in ("valor", "pagamento", "prazo", "validade"):
+                    dados.pop(campo)
+            elif caso == 326:
+                dados["escopo_contexto"] = dados["escopo_fonte_original"] = dados["escopo"]
+            elif caso == 321:
+                dados.update(cliente_id=2, cliente="TESTE GF 1512 Q73")
+            elif caso == 369:
+                etapa = "validade"
+                dados.pop("validade")
+            elif caso == 344:
+                dados["escopo"] = "MANUTENCAO PREVENTIVA DE PAINEL ELETRICO."
+            conn.execute("UPDATE whatsapp_orcamento_rascunhos SET etapa=?,dados_json=? WHERE telefone=?",
+                         (etapa, json.dumps(dados), tel))
+        prova["draft_before"] = estado()
+        def contexto(*_):
+            atual = estado()
+            etapas = {"orcamentos": atual["stage"]} if atual and atual["stage"] != "criado" else {}
+            return None, {"etapas": etapas, "permitidos": {"orcamentos": True}}
+        # Não fornecer clientes de rede nem credenciais ao adaptador.
+        proxy = SimpleNamespace(_wa_audio_contexto=contexto, _wa_vinculo_agora=a._wa_vinculo_agora,
+                                config=SimpleNamespace(OPENAI_API_KEY=""), _wa_orcamento_receber=a._wa_orcamento_receber,
+                                _wa_financeiro_receber=a._wa_financeiro_receber)
+        conversa = Conversa(proxy, conn, 1)
+        prova["trace"] = []
+        for msg in passos:
+            if caso in (301, 302, 304, 305, 325, 339, 340, 341, 342, 344, 367):
+                resposta, envio = conversa.executar(msg, "text", None, None)
+                if envio is not None:
+                    raise RuntimeError("Envio inesperado")
+            elif caso == 303:
+                if not criacao_orcamento(norm(msg).strip("!?. ")):
+                    resposta = "Criação não reconhecida"
+                else:
+                    resposta = a._wa_orcamento_receber(conn, tel, msg, "text")
+            else:
+                resposta = a._wa_orcamento_receber(conn, tel, msg, "text")
+            if resposta.startswith("__WA_ORCAMENTO_IA__:"):
+                # Candidato fixo para testar o controle de estado, sem chamada ao modelo.
+                candidato = estado()["data"].get("escopo_contexto", "")
+                resposta = a._wa_orcamento_ia_resolver(tel, resposta.split(":", 1)[1], candidato_auditoria=candidato)
+                prova["injected"] = True
+            respostas.append(resposta)
+            prova["trace"].append({"draft": estado(), "count": len(oficiais())})
+        prova["draft_after"] = estado()
+    prova["official_after"] = oficiais()
+    return {"answer": respostas[-1], "operational_proof": prova, "transport": "simulated",
+            "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", "")}, 200
+
+
 def provar_operacao_dev(a, caso):
     """Executa o fluxo real sobre esquema DEV vazio, sem dados comerciais ou transporte."""
     import sqlite3
@@ -1417,6 +1630,8 @@ def provar_operacao_dev(a, caso):
                 inicial = estado()
                 if not inicial or inicial["stage"] != "cliente":
                     return {"error": "draft_start_failed"}, 503
+                if caso in _CONVERSAS_DEV:
+                    return _provar_conversa_dev(a, conn, tel, caso, estado, oficiais)
                 if caso == 299:
                     import base64
                     import hashlib
@@ -1507,7 +1722,7 @@ def provar_operacao_dev(a, caso):
                 conn.execute("UPDATE whatsapp_orcamento_rascunhos SET etapa='confirmacao',dados_json=? WHERE telefone=?", (json.dumps(dados),tel))
                 antes = estado()
                 registros_antes = oficiais()
-                if caso == 298:
+                if caso in (298, 331):
                     import base64
                     import hashlib
                     previa = executar("CONTINUAR")
@@ -1531,7 +1746,7 @@ def provar_operacao_dev(a, caso):
                             "pdf_fixture": {"id": oid, "number": registro["numero"], "filename": nome,
                             "preview": previa, "sha256": hashlib.sha256(pdf).hexdigest(),
                             "base64": base64.b64encode(pdf).decode("ascii")}}}, 200
-                if caso == 300:
+                if caso in (300, 370, 371):
                     resposta = executar("APROVAR RASCUNHO")
                     criado = estado()
                     registros = oficiais()
@@ -1620,7 +1835,7 @@ def simular(a, request):
         return {"error": "invalid_body"}, 400
     if "operational_case" in body:
         caso_operacional = body["operational_case"]
-        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in range(281, 301):
+        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in (*range(281, 301), *_CONVERSAS_DEV, 331, 370, 371):
             return {"error": "invalid_operational_case"}, 403
         return provar_operacao_dev(a, caso_operacional)
     msg, sid = body.get("message"), body.get("session_id")
