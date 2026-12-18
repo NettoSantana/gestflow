@@ -1,6 +1,6 @@
 # Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-18 00:59:38 UTC
-# Motivo: separar comandos, dados comerciais e revisão do escopo na conversa de orçamento.
+# Último recode: 2026-12-18 07:02:48 UTC
+# Motivo: substituir a descrição completa com título durante a revisão sem duplicar o escopo.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -3660,6 +3660,11 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
                 dados.pop("escopo_fonte_original", None)
             titulo = re.match(r"^(?:identifica[çc][ãa]o literal\s+([^.;\n]+)|((?:TESTE )?HOMOLOGA[ÇC][ÃA]O GESTFLOW))[.:\n]+\s*(.+)$", texto, re.I | re.S)
             if titulo:
+                # Uma revisão com título e corpo completos substitui a versão anterior.
+                if etapa == "escopo_revisao" and not re.match(r"^(?:inclua|acrescente|adicione)\b", titulo[3], re.I):
+                    contexto = ""
+                    dados.pop("escopo_fonte_original", None)
+                    dados.pop("escopo_pergunta", None)
                 dados["identificacao"], texto = titulo[1] or titulo[2], titulo[3]
             texto = re.sub(r"^(?:inclua|acrescente|adicione)\s+", "", texto, flags=re.I)
             if _wa_escopo_com_comando(texto):

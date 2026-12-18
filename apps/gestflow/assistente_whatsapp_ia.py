@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-18 04:10:03 UTC
-# Motivo: ampliar provas isoladas do NETTAUDIT com conversas de homologação (301–374).
+# Último recode: 2026-12-18 07:02:48 UTC
+# Motivo: reconhecer o cabeçalho Escopo, abreviações de quantidade e a grafia orçamnetos nas consultas.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -309,7 +309,7 @@ class Contexto:
                 "validade": r"validade|proposta valida", "início": r"condicoes de inicio|prazo de (?:entrega|execucao)|inicio dos servicos",
                 "materiais": r"materiais (?:inclusos|incluidos|fornecidos|e componentes)|fornecimento (?:de|dos) materiais|^\d+[.)]? fornecimento$",
                 "serviços": r"servicos (?:inclusos|incluidos|previstos|contemplados)|valor contempla|servico contempla|escopo dos servicos|objetivo do servico|escopo contempla",
-                "escopo": r"objetivo|objeto|descricao dos servicos|escopo tecnico|recuperacao estrutural|manutencao preventiva",
+                "escopo": r"objetivo|objeto|descricao dos servicos|escopo tecnico|^escopo\s*[:–-]|recuperacao estrutural|manutencao preventiva",
                 "garantia": r"garantia", "exclusões": r"exclusoes|nao inclus|nao estao incl|fora do escopo",
                 "responsabilidades": r"responsabilidades? (?:do|da)|a cargo d|por conta d|obrigacoes d",
                 "outra informação": r"placa (?:do|de) (?:veiculo|caminhao)",
@@ -368,6 +368,7 @@ class Contexto:
         return "\n".join(resposta + (achados or ["Não localizei evidência complementar verificável."]))
 
     def consulta_orcamento_texto(self, t, m):
+        t = _normalizar_consulta_orcamento(t)
         from datetime import datetime, timedelta
         from decimal import Decimal
         q = dict(self.info.get("consulta") or {}) if m == "orc_consulta" else {}
@@ -1286,7 +1287,13 @@ def edicao_orcamento(texto):
     return {"condicao": "pagamento", "entrega": "prazo"}.get(campo, campo), (match[2] or "").strip().rstrip(".").strip()
 
 
+def _normalizar_consulta_orcamento(t):
+    t = re.sub(r"\borcamneto(s?)\b", r"orcamento\1", t)
+    return re.sub(r"\bqt([oa]s)\b", r"quant\1", t)
+
+
 def consulta_textual(t, m):
+    t = _normalizar_consulta_orcamento(t)
     if criacao_orcamento(t) or acao_orcamento(t) or edicao_orcamento(t):
         return False
     if m == "orc_consulta":
