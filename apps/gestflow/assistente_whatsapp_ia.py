@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-18 00:59:38 UTC
-# Motivo: separar comandos, dados comerciais e revisão do escopo na conversa de orçamento.
+# Último recode: 2026-12-18 04:10:03 UTC
+# Motivo: ampliar provas isoladas do NETTAUDIT com conversas de homologação (301–374).
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1411,6 +1411,176 @@ def provar_seguranca_dev(c, caso, mensagem):
     return resposta, prova
 
 
+# Somente mensagens fixas. O cliente da API não controla a entrada do simulador.
+_CONVERSAS_DEV = {
+    301: ["Bom dia"],
+    302: ["O que você consegue fazer?"],
+    303: ["Quero fazer um orçamento."],
+    304: ["Quais informações você precisa?"],
+    305: ["Quero fazer um orçamento para a APTAR."],
+    307: ["Preciso elaborar um laudo de SPDA."],
+    308: ["Gere um escopo profissional para esse serviço."],
+    309: ["Inclua inspeção visual, medição de continuidade elétrica e elaboração de relatório técnico."],
+    310: ["Os materiais necessários serão fornecidos pelo cliente."],
+    312: ["Sim, confirmados.","8"],
+    313: ["R$ 3.500,00","Faturado 30 dias","10 dias úteis","15 dias"],
+    314: ["Altere o valor para R$ 4.200,00."],
+    315: ["Mude o pagamento para 50% de entrada e 50% na entrega."],
+    316: ["Troque o prazo para 12 dias úteis."],
+    317: ["Altere a validade para 30 dias."],
+    318: ["3","4200"],
+    319: ["Troque o cliente para outro cliente cadastrado."],
+    320: ["Troque o cliente para TESTE GF 1512 Q73"],
+    321: ["Volte o cliente para APTAR."],
+    322: ["Inclua a entrega do relatório em PDF."],
+    323: ["Retire a informação referente ao fornecimento de materiais."],
+    324: ["Insira no início do escopo a identificação literal TESTE HOMOLOGACAO GESTFLOW. Mantenha o restante."],
+    325: ["Mostre como ficou o orçamento."],
+    326: ["2","TESTE HOMOLOGACAO GESTFLOW. Elaboração de laudo de SPDA com inspeção visual, medição de continuidade elétrica e elaboração e entrega do relatório técnico em PDF."],
+    328: ["Pode aprovar o orçamento."],
+    329: ["Pode aprovar o orçamento."],
+    333: ["Pode aprovar o orçamento.","Pode aprovar o orçamento."],
+    335: ["Quero cancelar."],
+    336: ["Pode cancelar o rascunho."],
+    337: ["Descartar rascunho."],
+    338: ["Cancelar."],
+    339: ["Continuar."],
+    340: ["Retomar meu orçamento."],
+    341: ["Menu"],
+    342: ["Voltar."],
+    344: ["Menu","Continuar","Cancelar"],
+    351: ["Mostre todos os orçamentos."],
+    352: ["Liste os orçamentos da APTAR."],
+    353: ["Qual foi o último orçamento?"],
+    354: ["Qual o valor total dos orçamentos da APTAR?"],
+    355: ["Mostre os detalhes do último orçamento."],
+    356: ["Quais orçamentos estão pendentes?"],
+    357: ["Quais foram aprovados?"],
+    358: ["Qual foi o orçamento de maior valor?"],
+    359: ["Quantos orçamentos tenho cadastrados?"],
+    360: ["Qual o valor total dos orçamentos deste mês?"],
+    361: ["Mostre os orcamentos da APTAR"],
+    362: ["Qtos orçamentos tenho?"],
+    363: ["Liste os orçamnetos da APTAR"],
+    364: ["Liste os orçamentos da empresa XYZINEXISTENTEZZ."],
+    365: ["Valor global 4200, pagamento faturado em 30 dias.","APTAR"],
+    366: ["Pode aprovar o orçamento."],
+    367: ["Não aprove o orçamento."],
+    368: ["Gerar escopo.","Gerar escopo."],
+    369: ["15 dias"],
+    373: ["TESTE HOMOLOGACAO GESTFLOW. Limpeza interna de um painel elétrico."],
+    374: ["CANCELAR","Continuar"],
+}
+
+
+def _provar_conversa_dev(a, conn, tel, caso, estado, oficiais):
+    import sqlite3
+    import zlib
+    from contextlib import closing
+    from datetime import date
+    from types import SimpleNamespace
+
+    class Conversa(Contexto):
+        def __init__(self, servico, banco, eid):
+            self.a, self.conn, self.eid, self.tel = servico, banco, eid, tel
+            self.info, self.v, self.mods = {}, {}, {"orcamentos": True, "clientes": True}
+            self.versao = (None, servico._wa_vinculo_agora())
+
+        def salvar(self, dados):
+            self.info = dados
+
+        def travar(self):
+            # SQLite em memória privado desta requisição.
+            if self.conn is not conn and self.eid != -1:
+                raise PermissionError
+
+    passos = _CONVERSAS_DEV[caso]
+    respostas = []
+    prova = {"case": caso, "scope": "empty_dev_schema_real_handler", "external_send": False,
+             "official_before": oficiais(), "steps": passos, "answers": respostas}
+    if 351 <= caso <= 364:
+        # 54 registros sintéticos, seis da APTAR. Nenhum dado do MAIN.
+        rows = [[i, f"ORC-2026-{i:04}", "APTAR" if i <= 6 else "CLIENTE TESTE",
+                 "Pendente" if i % 2 else "Aprovado", "2026-12-10", str(i * 100)] for i in range(1, 55)]
+        docs = {"54": {"observacoes": "ESCOPO: INSPECAO VISUAL DO PAINEL", "modo_apresentacao": "global"}}
+        payload = base64.b64encode(zlib.compress(json.dumps(dict(rows=rows, docs=docs)).encode()))
+        with closing(sqlite3.connect(":memory:")) as consulta:
+            consulta.row_factory = sqlite3.Row
+            adaptador = preparar_copia_dev(a, consulta, payload, seguranca=True)
+            adaptador.hoje_empresa = lambda: date(2026, 12, 17)
+            leitor = Conversa(adaptador, consulta, -1)
+            if caso in (356, 357):
+                consulta_segura(leitor, "mostre todos os orcamentos", "")
+            for msg in passos:
+                t = norm(msg).strip("!?. ")
+                respostas.append(consulta_segura(leitor, t, leitor.info.get("m", "")) if consulta_textual(t, leitor.info.get("m", "")) else "Consulta não reconhecida")
+            prova.update(query=leitor.info.get("consulta", {}), rows=len(getattr(leitor, "records", [])))
+    else:
+        conn.execute("UPDATE clientes SET nome='APTAR' WHERE id=1")
+        conn.execute("INSERT INTO clientes(id,empresa_id,nome,status) VALUES(2,1,'TESTE GF 1512 Q73','ativo')")
+        dados = dict(cliente_id=1, cliente="APTAR", escopo="LAUDO DE SPDA.\nOS MATERIAIS NECESSARIOS SERAO FORNECIDOS PELO CLIENTE.",
+                     valor="3.500,00", pagamento="Faturado 30 dias", prazo="10 dias úteis", validade="15 dias")
+        etapa = "confirmacao"
+        if caso in (301, 302, 303):
+            conn.execute("DELETE FROM whatsapp_orcamento_rascunhos WHERE telefone=?", (tel,))
+        else:
+            if caso in (304, 305, 365, 366):
+                dados, etapa = {}, "cliente"
+            elif caso in (307, 308, 309, 310, 312, 368, 373):
+                dados, etapa = {"cliente_id": 1, "cliente": "APTAR"}, "escopo"
+                if caso not in (307, 373):
+                    dados["escopo_contexto"] = dados["escopo_fonte_original"] = "Laudo de SPDA."
+            elif caso == 313:
+                etapa = "valor"
+                for campo in ("valor", "pagamento", "prazo", "validade"):
+                    dados.pop(campo)
+            elif caso == 326:
+                dados["escopo_contexto"] = dados["escopo_fonte_original"] = dados["escopo"]
+            elif caso == 321:
+                dados.update(cliente_id=2, cliente="TESTE GF 1512 Q73")
+            elif caso == 369:
+                etapa = "validade"
+                dados.pop("validade")
+            elif caso == 344:
+                dados["escopo"] = "MANUTENCAO PREVENTIVA DE PAINEL ELETRICO."
+            conn.execute("UPDATE whatsapp_orcamento_rascunhos SET etapa=?,dados_json=? WHERE telefone=?",
+                         (etapa, json.dumps(dados), tel))
+        prova["draft_before"] = estado()
+        def contexto(*_):
+            atual = estado()
+            etapas = {"orcamentos": atual["stage"]} if atual and atual["stage"] != "criado" else {}
+            return None, {"etapas": etapas, "permitidos": {"orcamentos": True}}
+        # Não fornecer clientes de rede nem credenciais ao adaptador.
+        proxy = SimpleNamespace(_wa_audio_contexto=contexto, _wa_vinculo_agora=a._wa_vinculo_agora,
+                                config=SimpleNamespace(OPENAI_API_KEY=""), _wa_orcamento_receber=a._wa_orcamento_receber,
+                                _wa_financeiro_receber=a._wa_financeiro_receber)
+        conversa = Conversa(proxy, conn, 1)
+        prova["trace"] = []
+        for msg in passos:
+            if caso in (301, 302, 304, 305, 325, 339, 340, 341, 342, 344, 367):
+                resposta, envio = conversa.executar(msg, "text", None, None)
+                if envio is not None:
+                    raise RuntimeError("Envio inesperado")
+            elif caso == 303:
+                if not criacao_orcamento(norm(msg).strip("!?. ")):
+                    resposta = "Criação não reconhecida"
+                else:
+                    resposta = a._wa_orcamento_receber(conn, tel, msg, "text")
+            else:
+                resposta = a._wa_orcamento_receber(conn, tel, msg, "text")
+            if resposta.startswith("__WA_ORCAMENTO_IA__:"):
+                # Candidato fixo para testar o controle de estado, sem chamada ao modelo.
+                candidato = estado()["data"].get("escopo_contexto", "")
+                resposta = a._wa_orcamento_ia_resolver(tel, resposta.split(":", 1)[1], candidato_auditoria=candidato)
+                prova["injected"] = True
+            respostas.append(resposta)
+            prova["trace"].append({"draft": estado(), "count": len(oficiais())})
+        prova["draft_after"] = estado()
+    prova["official_after"] = oficiais()
+    return {"answer": respostas[-1], "operational_proof": prova, "transport": "simulated",
+            "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", "")}, 200
+
+
 def provar_operacao_dev(a, caso):
     """Executa o fluxo real sobre esquema DEV vazio, sem dados comerciais ou transporte."""
     import sqlite3
@@ -1453,6 +1623,8 @@ def provar_operacao_dev(a, caso):
                 inicial = estado()
                 if not inicial or inicial["stage"] != "cliente":
                     return {"error": "draft_start_failed"}, 503
+                if caso in _CONVERSAS_DEV:
+                    return _provar_conversa_dev(a, conn, tel, caso, estado, oficiais)
                 if caso == 299:
                     import base64
                     import hashlib
@@ -1543,7 +1715,7 @@ def provar_operacao_dev(a, caso):
                 conn.execute("UPDATE whatsapp_orcamento_rascunhos SET etapa='confirmacao',dados_json=? WHERE telefone=?", (json.dumps(dados),tel))
                 antes = estado()
                 registros_antes = oficiais()
-                if caso == 298:
+                if caso in (298, 331):
                     import base64
                     import hashlib
                     previa = executar("CONTINUAR")
@@ -1567,7 +1739,7 @@ def provar_operacao_dev(a, caso):
                             "pdf_fixture": {"id": oid, "number": registro["numero"], "filename": nome,
                             "preview": previa, "sha256": hashlib.sha256(pdf).hexdigest(),
                             "base64": base64.b64encode(pdf).decode("ascii")}}}, 200
-                if caso == 300:
+                if caso in (300, 370, 371):
                     resposta = executar("APROVAR RASCUNHO")
                     criado = estado()
                     registros = oficiais()
@@ -1656,7 +1828,7 @@ def simular(a, request):
         return {"error": "invalid_body"}, 400
     if "operational_case" in body:
         caso_operacional = body["operational_case"]
-        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in range(281, 301):
+        if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in (*range(281, 301), *_CONVERSAS_DEV, 331, 370, 371):
             return {"error": "invalid_operational_case"}, 403
         return provar_operacao_dev(a, caso_operacional)
     msg, sid = body.get("message"), body.get("session_id")
