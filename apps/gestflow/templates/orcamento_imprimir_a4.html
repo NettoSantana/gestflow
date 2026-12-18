@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\orcamento_imprimir_a4.html
-Último recode: 2026-12-07 (America/Bahia)
-Motivo: Preservar layout A4 e exibir pagamento, validade e acesso ao PDF oficial.
+Último recode: 2026-12-18 20:27:00 (America/Bahia)
+Motivo: compartilhar e baixar o PDF oficial na visualização A4.
 #}
 
 <!DOCTYPE html>
@@ -29,6 +29,7 @@ Motivo: Preservar layout A4 e exibir pagamento, validade e acesso ao PDF oficial
         }
 
         .print-actions {
+            flex-wrap: wrap;
             max-width: 794px;
             margin: 16px auto;
             display: flex;
@@ -510,6 +511,59 @@ Motivo: Preservar layout A4 e exibir pagamento, validade e acesso ao PDF oficial
     <div class="print-actions">
         <a class="print-button back-button" href="/orcamentos/{{ orcamento.id }}">Voltar</a>
         <a class="print-button" href="{{ url_for('imprimir_orcamento_a4', orcamento_id=orcamento.id, pdf=1) }}" target="_blank" rel="noopener">Imprimir A4 / PDF</a>
+        <button type="button" id="share-pdf" class="print-button" style="background:#075985" data-number="{{ orcamento.numero or orcamento.id }}">Compartilhar PDF</button>
+        <a id="save-pdf" class="print-button back-button" hidden>Baixar PDF</a>
+        <span role="status" id="share-status" style="flex-basis:100%;text-align:right;font-weight:bold"></span>
+        <script>
+        (() => {
+            const button = document.getElementById("share-pdf");
+            const link = document.getElementById("save-pdf");
+            const status = document.getElementById("share-status");
+            const url = button.previousElementSibling.href;
+            let file;
+            button.addEventListener("click", async () => {
+                if (button.disabled) return;
+                button.disabled = true;
+                try {
+                    if (!file) {
+                        status.textContent = "Preparando PDF…";
+                        const response = await fetch(url, {cache: "no-store"});
+                        if (response.status === 403) {
+                            status.textContent = "Sem permissão para exportar este orçamento.";
+                            return;
+                        }
+                        if (response.redirected || !response.ok ||
+                            !/^application\/pdf\b/i.test(response.headers.get("content-type") || "")) throw Error();
+                        const blob = await response.blob();
+                        if (await blob.slice(0, 5).text() !== "%PDF-") throw Error();
+                        const name = "Orcamento-" + button.dataset.number.replace(/[^A-Za-z0-9_-]/g, "-") + ".pdf";
+                        if (link.href) URL.revokeObjectURL(link.href);
+                        link.href = URL.createObjectURL(blob);
+                        link.download = name;
+                        link.hidden = false;
+                        if (window.File) file = new File([blob], name, {type: "application/pdf"});
+                        if (!file || !navigator.share || (navigator.canShare && !navigator.canShare({files: [file]}))) {
+                            file = null;
+                            status.textContent = "Use Baixar PDF e compartilhe o arquivo salvo.";
+                            return;
+                        }
+                        if (navigator.userActivation && !navigator.userActivation.isActive) {
+                            status.textContent = "PDF pronto. Toque novamente em Compartilhar PDF.";
+                            return;
+                        }
+                    }
+                    status.textContent = "";
+                    await navigator.share({files: [file]});
+                } catch (error) {
+                    if (error.name === "AbortError") status.textContent = "Compartilhamento cancelado.";
+                    else if (link.href) status.textContent = "Toque novamente em Compartilhar PDF ou use Baixar PDF.";
+                    else status.textContent = "Falha ao gerar o PDF. Atualize a página e tente novamente.";
+                } finally {
+                    button.disabled = false;
+                }
+            });
+        })();
+        </script>
     </div>
 
     <main class="page">
