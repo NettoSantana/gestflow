@@ -1,6 +1,6 @@
-# Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\app.py
-# Último recode: 2026-12-18 07:47 UTC
-# Motivo: validar o conjunto de campos comerciais antes de atualizar o rascunho.
+# Caminho: GESTFLOW/apps/gestflow/app.py
+# Último recode: 2026-12-19 05:04 -0300
+# Motivo: filtros e cálculos de orçamentos, edição e recuperação segura do rascunho WhatsApp.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -3583,7 +3583,16 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
     etapa, dados = "inicio", {}
     if row and row["sessao_versao"] == versao and row["vinculado_em"] == vinculo["vinculado_em"] and (agora-row["atualizado_em"] < 86400 or row["etapa"] in {"aprovado", "criado", "cliente_envio"}):
         etapa, dados = row["etapa"], json.loads(row["dados_json"])
+    editaveis = {"cliente","escopo","escopo_revisao","valor","pagamento","prazo","validade","confirmacao"}
+    anterior_dados = {k:v for k,v in dados.items() if k != "_desfazer"}
+    pedido_atual = wa_agentes.norm(texto).rstrip(".!? ")
+    desfazendo = bool(re.fullmatch(r"desfazer|desfaca(?: a ultima alteracao)?", pedido_atual))
     def salvar(nova: str) -> None:
+        if nova not in editaveis or dados.get("cliente_id") != anterior_dados.get("cliente_id"):
+            dados.pop("_desfazer", None)
+        elif etapa in editaveis and not desfazendo and any(
+                dados.get(k) != anterior_dados.get(k) for k in ("escopo","valor","pagamento","prazo","validade")):
+            dados["_desfazer"] = [etapa, anterior_dados]
         conn.execute("""INSERT INTO whatsapp_orcamento_rascunhos
             (telefone,usuario_id,empresa_id,sessao_versao,vinculado_em,etapa,dados_json,atualizado_em)
             VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(telefone,usuario_id,empresa_id) DO UPDATE SET
@@ -3596,6 +3605,21 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
     if tipo == "text":
         comando = _WA_ORCAMENTO_OPCOES.get(etapa, {}).get(comando, comando)
         intencao = wa_agentes.intencao_rascunho(texto)
+        if etapa in editaveis:
+            if desfazendo:
+                copia = dados.get("_desfazer")
+                if not copia or copia[0] not in editaveis or copia[1].get("cliente_id") != dados.get("cliente_id"):
+                    return "Não há edição reversível neste rascunho."
+                etapa, dados = copia
+                salvar(etapa)
+                return "Última edição do rascunho desfeita.\n" + (previa() if etapa == "confirmacao" else "Envie CONTINUAR.")
+            if pedido_atual == "previa" or pedido_atual.startswith(("qual o cliente","qual e o cliente")):
+                return "\n".join(k.capitalize()+": "+str(dados.get(k) or "não informado")
+                                 for k in ("cliente","escopo","valor","pagamento","prazo","validade"))
+            if intencao not in {"consultar_mao","orientar","continuar"} and (
+                    "?" in texto or re.match(r"^(?:qual|quanto|como|sera|posso|poderia|sugiro|seria|e se|que tal|voce acha)\b", pedido_atual)
+                    or re.search(r"\d+\s+ou\s+\d+", pedido_atual)):
+                return "Nada foi alterado. Informe uma única opção para editar ou envie PRÉVIA."
         if intencao == "ambiguo":
             return "Informe o campo e o novo conteúdo. Nada foi alterado."
         if intencao == "consultar_mao":
@@ -3941,6 +3965,34 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             if novo_titulo and re.fullmatch(r"(?:insira no inicio do escopo a )?identificacao literal [^.;,\n]+(?:\. mantenha o restante)?", pedido):
                 titulo = novo_titulo
                 dados["identificacao"] = titulo
+            elif pedido.startswith("identifique como "):
+                titulo = texto.split(None, 2)[2].strip().upper()
+                if len(titulo)>120 or _wa_escopo_com_comando(titulo):
+                    return pendencia()
+                dados["identificacao"] = novo_titulo = titulo
+            elif pedido in {"revise o escopo", "revise o escopo profissionalmente", "reorganize o escopo"}:
+                linhas = [x.strip() for x in corpo.splitlines() if x.strip()]
+                corpo = "\n".join(x if x.endswith((".",":",";")) else x+"." for x in linhas)
+                if corpo == anterior.removeprefix(titulo + "\n\n"):
+                    return "O texto já está pontuado. Indique a atividade a revisar. Nada foi alterado."
+            elif pedido.startswith(("substitua ","substituir ")) or (
+                    pedido.startswith(("retire ","remova ","exclua ","retirar ","remover ","excluir ")) and "materiais" not in pedido):
+                partes = re.split(r"\s+por\s+", texto.split(None,1)[1].strip(". "), flags=re.I) if pedido.startswith("substitu") else [texto.split(None,1)[1].strip(". ")]
+                if len(partes) != (2 if pedido.startswith("substitu") else 1):
+                    return pendencia()
+                alvo = re.sub(r"^(?:a |o )?(?:atividade de )?", "", wa_agentes.norm(partes[0]))
+                trechos = list(re.finditer(r"(?m)^[ \t]*(?:[-•] |\d+[.)] )?([^;\n]+?)[.;]?[ \t]*$", corpo))
+                achados = [x for x in trechos if wa_agentes.norm(x[1]) == alvo]
+                if len(achados) != 1 or not alvo:
+                    return pendencia()
+                item = achados[0]
+                if len(partes)==2:
+                    corpo = corpo[:item.start(1)] + partes[1].upper() + corpo[item.end(1):]
+                else:
+                    corpo = (corpo[:item.start()] + corpo[item.end():]).strip()
+                if not corpo or _wa_escopo_com_comando(corpo):
+                    return pendencia()
+                dados["escopo_fonte_original"] = corpo
             elif re.match(r"^(?:retire|remova|exclua|retirar|remover|excluir)\b", pedido):
                 if not re.fullmatch(r"(?:retire|remova|exclua|retirar|remover|excluir) (?:a )?(?:(?:informacao|clausula) (?:referente ao |de |sobre )?)?(?:fornecimento de )?materiais", pedido):
                     return pendencia()
@@ -3961,13 +4013,20 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             elif re.fullmatch(r"(?:inclua|adicione|acrescente|insira) (?:a )?entrega d[eo] relatorio(?: tecnico)? em pdf", pedido):
                 if "entrega do relatorio em pdf" not in wa_agentes.norm(corpo):
                     corpo += "\n\nENTREGA DO RELATORIO EM PDF."
+            elif re.match(r"^(?:inclua|adicione|acrescente|insira) ", pedido):
+                extra = re.sub(r"^\S+\s+(?:no escopo\s*)?(?:(?:as seguintes |a )?atividades?(?: de)?\s*[:\-]?\s*)?", "", texto, flags=re.I).strip()
+                extra = re.sub(r"^(?:a )?exclus[aã]o (?:de |da )?", "EXCLUSÃO: ", extra, flags=re.I)
+                if not extra or _wa_escopo_com_comando(extra) or len(corpo)+len(extra)>5000:
+                    return pendencia()
+                corpo += "\n" + extra.upper()
+                dados["escopo_fonte_original"] = corpo
             else:
                 return pendencia()
             dados["escopo"] = (titulo + "\n\n" if titulo else "") + corpo
             dados["escopo_rodada"] = 0
             if not novo_titulo:
                 dados["escopo_contexto"] = corpo
-                if pedido.startswith(("retir", "remov", "exclu")):
+                if "materiais" in pedido and pedido.startswith(("retir", "remov", "exclu")):
                     fonte = str(dados.get("escopo_fonte_original") or "")
                     dados["escopo_fonte_original"] = "\n".join(
                         trecho for trecho in re.split(r"[\n.!?;]+", fonte)
@@ -4051,16 +4110,18 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             alteracoes[campo] = conteudo
         if alteracoes:
             dados.update(alteracoes)
+            resumo = "Campos atualizados: " + ", ".join(alteracoes) + ".\n"
             if etapa == "cliente":
                 salvar(etapa)
-                return "Dados comerciais registrados. " + perguntas["cliente"]
+                return resumo + perguntas["cliente"]
             if etapa in {"escopo","escopo_revisao"}:
                 salvar(etapa)
-                return "Dados comerciais atualizados. Envie CONTINUAR para retomar o escopo."
-            return avancar_comercial()
+                return resumo + "Envie CONTINUAR para retomar o escopo."
+            return resumo + avancar_comercial()
     if etapa == "cliente":
         return preencher_cliente(texto, escolha_numerica=(tipo == "text"))
     if etapa == "valor":
+        texto = wa_agentes.numero_comercial(texto)
         valor = re.sub(r"\s+rea(?:is|l)\s*$", "", re.sub(r"^\s*R\$\s*", "", texto, flags=re.IGNORECASE), flags=re.IGNORECASE).strip()
         if not re.fullmatch(r"(?:[0-9]{1,9}|[0-9]{1,3}(?:\.[0-9]{3}){1,2})(?:,[0-9]{1,2})?", valor):
             return perguntas["valor"]

@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-18 07:46 UTC
-# Motivo: interpretar alterações comerciais conjuntas, números por extenso e exclusão de cancelados.
+# Último recode: 2026-12-19 05:04 -0300
+# Motivo: filtros e cálculos de orçamentos, edição e recuperação segura do rascunho WhatsApp.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -442,7 +442,38 @@ class Contexto:
             elif limite[1] in ("no minimo", "a partir de") or limite[3] == "ou mais":
                 limite_min = quantia
         t = re.sub(r"(?:(?:ate|no maximo|no minimo|a partir de)\s+)?r\$\s*\d+(?:\.\d{3})*(?:,\d{1,2})?(?:\s+(?:ou mais|ou menos))?", "", t)
+        incluir = bool(re.search(r"\b(?:incluindo|com|inclusive|inclua) (?:os )?cancelados?", t))
+        t = re.sub(r"\b(?:incluindo|com|inclusive|inclua) (?:os )?cancelados?", "", t).strip()
+        intervalo = []
+        hoje = self.a.hoje_empresa()
+        padrao = r"\b\d{1,2}/\d{1,2}(?:/\d{4})?\b"
+        datas = re.findall(padrao, t)
+        if datas:
+            try:
+                dias = [datetime.strptime(d if d.count("/") == 2 else f"{d}/{hoje.year}", "%d/%m/%Y").date() for d in datas]
+            except ValueError:
+                return "Data inválida. Use dia/mês/ano."
+            if len(dias) > 2 or dias[0] > dias[-1]:
+                return "Confira o intervalo de datas."
+            intervalo = [dias[0].isoformat(), dias[-1].isoformat()]
+            t = re.sub(padrao, "DATA", t)
+        elif re.search(r"\b(?:hoje|ontem)\b", t):
+            intervalo = [(hoje - timedelta(days=int("ontem" in t))).isoformat()] * 2
+        elif re.search(r"\b(?:nesta|esta|desta|essa|nessa) semana\b", t):
+            intervalo = [(hoje - timedelta(days=hoje.weekday())).isoformat(), hoje.isoformat()]
         referencias = list(re.finditer(r"\borc-\d{4}-\d+\b|(?<=orcamento )\d{1,10}\b|\b\d{3,10}\b", t))
+        if referencias and re.search(r"\b(?:diferenca|compare|comparar)\b", t):
+            if len(referencias) != 2:
+                return "Informe os dois códigos completos."
+            par = []
+            for ref in referencias:
+                n = ref[0]
+                itens = [r for r in rows if norm(r["numero"]) == n or
+                         (n.isdigit() and norm(r["numero"]).split("-")[-1].lstrip("0") == n.lstrip("0"))]
+                if len(itens) != 1:
+                    return "Confira os códigos completos e o ano."
+                par.append(itens[0])
+            return "Diferença entre {} e {}: {}".format(par[0]["numero"], par[1]["numero"], moeda(abs(valor(par[0])-valor(par[1]))))
         numero = referencias[-1] if referencias else None
         if numero and re.search(r"(?:de|em|ano) 20\d\d\b", t) and numero[0].startswith("20"):
             numero = None
@@ -513,7 +544,7 @@ class Contexto:
                 match = re.search(r"\b" + nome + r"\b(?: (?:de )?(\d{4}))?", t)
                 if match:
                     mes = f"{match[1] or hoje.year}-{i:02}"
-            sem = bool(re.search(r"\bsem (?:os )?cancelad", t))
+            sem = bool(re.search(r"\b(?:sem (?:os )?|nao )cancelad", t))
             st = next((k for k in nomes if re.search(r"\b" + re.escape(k.replace("_", " ")) + r"s?\b", t)
                        or re.search(r"\b" + re.escape(norm(nomes[k])) + r"s?\b", t)), "")
             if sem and "cancel" in st:
@@ -521,6 +552,8 @@ class Contexto:
             if not st and not sem and re.search(r"\b(?:aprovados?|pendentes?|abertos?|cancelados?|finalizados?|enviados?)\b", t):
                 return "Situação não configurada. Disponíveis: " + ", ".join(nomes.values())
             texto = re.sub(r"\b(?:do|de|deste|desse|neste|este|nesse|esse) mes(?: passado| anterior)?\b", "", t)
+            texto = re.sub(r"\b(?:de |desde |entre |em |no dia )?DATA(?: (?:ate|a|e) DATA)?|\b(?:de |desde )?(?:hoje|ontem)|\b(?:nesta|esta|desta|essa|nessa) semana\b", "", texto)
+            texto = re.sub(r"\b(?:nao cancelados?|aprovados?|pendentes?|cancelados?|abertos?|enviados?|finalizados?)\b", "", texto)
             texto = re.sub(r"\b(?:do|da) (?:ultim[oa]|mais recente) (?:orcamento|proposta)\b", "", texto)
             texto = re.sub(r"\btenho\b|\bde (?:maior|menor) valor\b", "", texto)
             texto = re.sub(r"\b(?:sem|no total)\b.*", "", texto)
@@ -532,22 +565,28 @@ class Contexto:
             clientes = [c.strip() for c in re.split(r" e (?:(?:da|do|de|das|dos) )?", clientes[-1])] if clientes else []
             clientes = [re.sub(r" (?:abertos?|cancelados?|enviados?|finalizados?)$", "", c) for c in clientes
                         if not re.match(r"(?:orcamento|proposta|maior|menor|todos|todas|valor|cliente\b|mes\b)", c)]
-            global_ = bool(re.search(r"\b(?:geral|todos|todas|no total)\b", t))
-            if global_:
-                clientes = []
+            clientes = [c.strip() for c in clientes if c.strip() not in ("hoje","ontem","esta semana","semana","deles","mesmos")]
+            global_ = not clientes and bool(re.search(r"\b(?:geral|todos os clientes|todas as empresas|todos os orcamentos|todas as propostas)\b", t))
+
             if not clientes and not global_ and t and any(t in norm(r["cliente"] or "") for r in rows):
                 clientes = [t]
             contexto = bool(re.search(r"\b(?:deles|dessa empresa|desta empresa|dessa consulta|mesmos)\b", t))
-            if not clientes and not global_ and (contexto or (not mes and "orcamento" not in t and (total or sem or st or ultimo or maior or menor))):
+            if not clientes and not global_ and (contexto or contar or total or st or sem or mes or intervalo or t.startswith("e ") or ultimo or maior or menor):
                 if q.get("cliente"):
                     clientes = [q["cliente"]]
                 elif contexto and selecionado:
                     clientes = [norm(selecionado["cliente"])]
                 elif contexto:
                     return "Informe o cliente de referência."
-                mes = mes or q.get("mes", "")
+                if not mes and not intervalo:
+                    mes, intervalo = q.get("mes", ""), q.get("intervalo", [])
+                if limite_min is None and limite_max is None:
+                    limite_min, limite_max = (Decimal(q[k]) if q.get(k) else None for k in ("minimo","maximo"))
+
                 st = st or ("" if sem else q.get("status", ""))
-                sem = sem or (not st and bool(q.get("sem")))
+                sem = sem or (not incluir and not st and bool(q.get("sem")))
+            if total and not contar and "cancel" not in st and not incluir:
+                sem = True
             if (clientes and re.match(r"^(?:qual|quais|quem|como|onde|quando|por que)\b", t)
                     and not any((tema, global_, st, mes, sem, total, ultimo, maior, menor))
                     and not re.search(r"\b(?:orcamentos?|propostas?|cliente|list\w*|consult\w*|mostr\w*|busc\w*)\b", t)):
@@ -572,6 +611,7 @@ class Contexto:
             def filtrar(cliente):
                 return [r for r in rows if cliente in norm(r["cliente"] or "")
                         and (not mes or data(r).startswith(mes))
+                        and (not intervalo or intervalo[0] <= data(r) <= intervalo[1])
                         and (not st or norm(str(r["status"])) == st or status(r) == nomes.get(st))
                         and (not sem or "cancel" not in norm(status(r) + str(r["status"])))
                         and (limite_min is None or valor(r) >= limite_min)
@@ -587,6 +627,8 @@ class Contexto:
             cliente = clientes[0] if clientes else ""
             encontrados = filtrar(cliente)
             q = dict(ids=[r["id"] for r in encontrados], cliente=cliente, mes=mes, status=st, sem=sem,
+                     intervalo=intervalo, minimo=str(limite_min) if limite_min is not None else None,
+                     maximo=str(limite_max) if limite_max is not None else None,
                      operacao="contar" if contar else "total" if total else "selecionar" if ultimo or maior or menor else "lista")
             pagina = 0
             if not encontrados:
@@ -599,7 +641,7 @@ class Contexto:
                 return f"{len(encontrados)} orçamento(s)"
             if total:
                 salvar()
-                return (f"{cliente.upper() or 'Todos os clientes'} • {mes or 'Todo o período'} • "
+                return (f"{cliente.upper() or 'Todos os clientes'} • {' a '.join(intervalo) or mes or 'Todo o período'} • "
                         f"{nomes.get(st, 'Todos os status')}{' sem cancelados' if sem else ''}\n"
                         f"{len(encontrados)} orçamento(s)\nTotal: {moeda(soma(encontrados))}\nEnvie LISTA para visualizar.")
         pagina = min(max(0, pagina), max(0, (len(encontrados) - 1) // 8))
@@ -866,14 +908,17 @@ class Contexto:
                     r"\b(?:aprovar|confirmar|cancelar|enviar|aprovo|confirmo)\b", t)):
                 return "Use texto para aprovar, cancelar ou enviar.", None
             intencao = intencao_rascunho(texto)
+            if etapa and etapa not in {"aprovado","criado","cliente_envio"} and not intencao:
+                if edicao_comercial(texto) or (etapa == "valor" and re.fullmatch(r"\d+(?:,\d\d)?", numero_comercial(texto))):
+                    intencao = "comercial"
             if intencao == "orientar" and not etapa:
                 return ("Posso criar, revisar e consultar orçamentos. Informe cliente, serviço, valor, pagamento, "
                         "prazo e validade. Você confere a prévia antes de aprovar."), None
             if etapa and etapa not in ("aprovado", "cliente_envio") and intencao:
                 if tipo == "text" and intencao == "ambiguo" and hasattr(a, "app"):
                     return esclarecer_edicao(a, texto), None
-                if tipo != "text":
-                    return "Envie o comando de revisão ou retomada por texto.", None
+                if tipo == "audio" and intencao not in {"revisar", "comercial", "continuar"}:
+                    return "Envie o comando por texto.", None
                 self.travar()
                 if m:
                     self.salvar({})
@@ -897,7 +942,7 @@ class Contexto:
                 return a._wa_orcamento_receber(self.conn, self.tel, texto, "text"), None
             elif tipo == "audio" and etapa in ("escopo", "escopo_revisao") and t in ("sim", "sim, confirmados", "confirmados", "ok"):
                 return "Envie GERAR ESCOPO ou aprove o escopo por texto.", None
-        if tipo == "text" and consulta_textual(t, m):
+        if tipo in ("text", "audio") and consulta_textual(t, m):
             resultado = consulta_segura(self, t, m)
             if resultado is not None:
                 return resultado, None
@@ -1249,6 +1294,12 @@ def criacao_orcamento(t):
 
 def numero_comercial(texto):
     t = re.sub(r"\s+rea(?:is|l)$", "", norm(texto))
+    cent = re.fullmatch(r"(.+?) rea(?:l|is) e (.+?) centavos?", t)
+    if cent:
+        reais, cents = map(numero_comercial, cent.groups())
+        if reais.isdigit() and cents.isdigit() and int(cents) < 100:
+            return f"{reais},{int(cents):02d}"
+        return texto
     if not re.fullmatch(r"[a-z ]+", t):
         return texto
     unidades = "zero um dois tres quatro cinco seis sete oito nove dez onze doze treze quatorze quinze dezesseis dezessete dezoito dezenove".split()
@@ -1299,6 +1350,9 @@ def esclarecer_edicao(a, texto):
 
 def edicao_comercial(texto):
     original = texto.strip().rstrip(". ")
+    original = re.sub(r"^(?:por favor,? |quero que )", "", original, flags=re.I)
+    original = re.sub(r"^(?:coloque|deixe|defina|fixe|passe)\b", "altere", original, flags=re.I)
+    original = re.sub(r"\s+de\s+[\d.,]+(?: dias?)?\s+para\s+", " para ", original, flags=re.I)
     campo = r"(?:valor(?: global| total)?|prazo(?: de entrega)?|entrega|validade|pagamento|condi[çc][aã]o de pagamento)"
     verbo = r"(?:mud[ae]|alter[ae]|ajuste|corrija|corrigindo|troque|atualize|edite)"
     inicio = rf"(?:{verbo}[, ]+\s*(?:(?:s[oó]|apenas) )?)?(?:[oa] )?"
@@ -1349,6 +1403,10 @@ def intencao_rascunho(texto):
         return "orientar"
     if re.fullmatch(r"(?:gere|gerar|refaca|elabore|monte) (?:um |o )?escopo(?: profissional| tecnico)?(?: para (?:esse|este) servico)?", t):
         return "gerar"
+    if re.match(r"^(?:substitua|substituir|identifique como|revise o escopo|reorganize o escopo|inclua|adicione|insira|acrescente)\b", t):
+        return "revisar"
+    if re.fullmatch(r"desfazer|desfaca(?: a ultima alteracao)?|previa|qual (?:e )?o cliente(?: atual| do rascunho)?", t):
+        return "rascunho"
     if re.match(r"^(?:retire|remova|exclua|retirar|remover|excluir|inclua|adicione|insira|acrescente|identificacao literal)\b", t):
         return "revisar"
     return ""
@@ -1388,6 +1446,8 @@ def _normalizar_consulta_orcamento(t):
 
 def consulta_textual(t, m):
     t = _normalizar_consulta_orcamento(t)
+    if re.search(r"\b(?:diferenca|compare|comparar)\b", t) and re.search(r"\borc-\d", t):
+        return True
     if criacao_orcamento(t) or acao_orcamento(t) or edicao_orcamento(t):
         return False
     if m == "orc_consulta":
