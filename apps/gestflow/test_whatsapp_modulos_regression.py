@@ -1,5 +1,5 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-19 19:56 (America/Bahia)
+# Último recode: 2026-12-19 19:59 (America/Bahia)
 # Motivo: Homologação isolada dos módulos, permissões, edição, fila e idempotência sem transporte real.
 import copy
 import json
@@ -514,6 +514,31 @@ class MidiaFila(unittest.TestCase):
             f.conn.commit()
             with patch.object(a,"_upload_pdf_whatsapp",side_effect=AssertionError("unauthorized upload")):
                 self.assertFalse(a._wa_outbox_enviar(job)[0])
+
+
+class ValoresPorExtenso(unittest.TestCase):
+    def test_finance_value_words(self):
+        with ModFixture() as f:
+            f.finance()
+            f.send("Mude o valor para dois mil reais e vinte e cinco centavos")
+            self.assertEqual(f.draft()["d"]["valor"],"2000,25")
+            f.send("CONFIRMAR LANÇAMENTO")
+            self.assertEqual(f.conn.execute("SELECT valor FROM financeiro_titulos").fetchone()[0],"2.000,25")
+
+    def test_generator_value_words(self):
+        with ModFixture() as f:
+            f.generator()
+            f.send("Preço quatro mil reais")
+            self.assertEqual(f.draft()["d"]["preco"],"4000")
+            f.send("GERAR ORÇAMENTO")
+            self.assertEqual(f.conn.execute("SELECT valor_total FROM orcamentos").fetchone()[0],"4.000,00")
+
+    def test_paid_value_only(self):
+        with ModFixture() as f:
+            f.send("Paguei R$ 50,25")
+            self.assertEqual(f.draft()["d"]["valor"],"50,25")
+            self.assertFalse(f.draft()["d"].get("descricao"))
+            self.assertFalse(f.draft()["assinatura"])
 
 
 if __name__=="__main__":

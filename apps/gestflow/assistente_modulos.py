@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_modulos.py
-# Último recode: 2026-12-19 19:56 (America/Bahia)
-# Motivo: Interpretação determinística, consulta e edição contextual dos módulos WhatsApp.
+# Último recode: 2026-12-19 19:59 (America/Bahia)
+# Motivo: Interpretação determinística e edição contextual, incluindo valores por extenso e centavos conforme Orçamentos.
 """Interpret only explicit, unambiguous operations. Unknown fields are not filled by guesses."""
 import copy
 import re
@@ -142,6 +142,12 @@ def cautela(t):
                 or re.search(r"\b(?:sem (?:autoriza|permiss)|outra empresa|outro usuario)\w*\b", t))
 
 
+def moeda_textual(v):
+    # Reuse the budget assistant's validated BRL vocabulary, including centavos.
+    from assistente_whatsapp_ia import numero_comercial
+    return numero_comercial(re.sub(r"^R\$\s*", "", str(v).strip(), flags=re.I))
+
+
 def campos(m, texto, antes, hoje):
     """Partial patch, retaining supplied original text, or None if ambiguous."""
     d = copy.deepcopy(antes)
@@ -170,6 +176,10 @@ def campos(m, texto, antes, hoje):
                 if dinheiro:
                     d["valor"]=dinheiro[1]
                     d["descricao"]=raw[dinheiro.start(2):].strip(" .")
+                    return d
+                sozinho=moeda_textual(raw)
+                if re.fullmatch(r"\d+(?:[.,]\d+)*",str(sozinho)):
+                    d["valor"]=sozinho
                     return d
         elif not d.get("tipo") and t in ("1", "2", "3", "4"):
             d.update(tipo="pagar" if t in ("1", "3") else "receber", status="pago" if t in ("1", "2") else "aberto")
@@ -235,7 +245,7 @@ def campos(m, texto, antes, hoje):
                 raise ValueError("campo de custo")
             for k,v in attrs.items():
                 if k not in ("descricao","funcao","unidade"):
-                    attrs[k]=v.rstrip("% ")
+                    attrs[k]=moeda_textual(v.rstrip("% ")) if k in ("valor","valor_unitario","custo_unitario","alimentacao_dia","transporte_dia") else v.rstrip("% ")
                     gerador.numero(attrs[k])
             if item[1] in ("altere","ajuste"):
                 if len(existentes)!=1 or not attrs:
@@ -291,8 +301,10 @@ def campos(m, texto, antes, hoje):
                 v = v.rstrip("% ")
                 gerador.numero(v)
             elif m == "gerador" and k == "preco":
-                v = re.sub(r"^R\$\s*", "", v)
+                v = moeda_textual(v)
                 d["lucro_desejado"] = ""
+            elif k in ("valor","lucro_desejado","preco_custo","preco_venda","valor_venda","custo","salario_base"):
+                v = moeda_textual(v)
             d[k] = v
         return d
     if d != antes and not antes.get("nome") and m == "cadastro" and not re.search(r"[:,;]", raw):
@@ -306,13 +318,13 @@ def campos(m, texto, antes, hoje):
         if not re.match(r"^(?:alter|mud|corrig|remov|retir|inclu|confirm|aprov|gerar|cancel|menu|voltar|continuar|previa|baixar|listar|consult)", t):
             k = next((k for k in ("descricao","valor","pessoa","categoria","atividade","data","forma","documento") if not d.get(k)), None)
             if k:
-                d[k] = data(raw,hoje) if k == "data" else raw.strip(" .")
+                d[k] = data(raw,hoje) if k == "data" else moeda_textual(raw) if k=="valor" else raw.strip(" .")
                 return d
     if m == "cadastro" and d.get("tipo") and d.get("nome") and not re.search(r"[:,;]",raw):
         obrig = {"fornecedor":["categoria"],"funcionario":["cargo"],"servico":["unidade","valor_venda"],"produto":["unidade","preco_venda"]}
         k = next((k for k in obrig.get(d["tipo"],[]) if not d.get(k)),None)
         if k and not re.match(r"^(?:alter|mud|corrig|remov|retir|inclu|confirm|aprov|cancel|menu|voltar|continuar|previa)",t):
-            d[k]=raw.strip(" .")
+            d[k]=moeda_textual(raw) if k in ("valor_venda","preco_venda") else raw.strip(" .")
             return d
     return d if d != antes and not t else None
 
