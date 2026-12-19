@@ -1,5 +1,5 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-19 05:10 -0300
+# Último recode: 2026-12-19 05:13 -0300
 # Motivo: filtros e cálculos de orçamentos, edição e recuperação segura do rascunho WhatsApp.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
@@ -592,7 +592,8 @@ class Contexto:
 
                 st = st or ("" if sem else q.get("status", ""))
                 sem = sem or (not incluir and not st and bool(q.get("sem")))
-            if total and not contar and "cancel" not in st and not incluir:
+            sem_explicito = sem
+            if total and not (contar or ultimo or maior or menor) and "cancel" not in st and not incluir:
                 sem = True
             if (clientes and re.match(r"^(?:qual|quais|quem|como|onde|quando|por que)\b", t)
                     and not any((tema, global_, st, mes, sem, total, ultimo, maior, menor))
@@ -633,13 +634,19 @@ class Contexto:
                     f"\nDiferença: {moeda(abs(valores[0]-valores[1]))}"
             cliente = clientes[0] if clientes else ""
             encontrados = filtrar(cliente)
-            q = dict(ids=[r["id"] for r in encontrados], cliente=cliente, mes=mes, status=st, sem=sem,
+            q = dict(ids=[r["id"] for r in encontrados], cliente=cliente, mes=mes, status=st, sem=sem_explicito,
                      intervalo=intervalo, minimo=str(limite_min) if limite_min is not None else None,
                      maximo=str(limite_max) if limite_max is not None else None,
                      operacao="contar" if contar else "total" if total else "selecionar" if ultimo or maior or menor else "lista")
             pagina = 0
             if not encontrados:
                 salvar()
+                if clientes and not any(cliente in norm(r["cliente"] or "") for r in rows):
+                    return "Nenhum orçamento encontrado para esses filtros. Confira o nome do cliente."
+                if contar:
+                    return "0 orçamento(s). Nenhum orçamento encontrado para esses filtros."
+                if total and not (ultimo or maior or menor):
+                    return "Nenhum orçamento encontrado para esses filtros. Total: " + moeda(Decimal("0"))
                 return "Nenhum orçamento encontrado para esses filtros."
             if extremos:
                 salvar()
