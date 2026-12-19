@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-19 18:14 (America/Bahia)
-# Motivo: separar saudações e perguntas de consultas, preservar dados comerciais e reconhecer confirmações de revisão.
+# Último recode: 2026-12-19 18:40 (America/Bahia)
+# Motivo: preservar consultas por código curto abreviado (caso 94), além de saudações, dados e confirmações de revisão.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1512,6 +1512,7 @@ def _normalizar_consulta_orcamento(t):
     t = re.sub(r"\b(?:sem contar|excluindo|exceto|desconsiderando) (?:os )?cancelados?\b", "sem cancelados", t)
     t = re.sub(r"\s+(?:eu )?ja fiz[?!.]*$", "", t)
     t = re.sub(r"\b(?:orcamneto|orcamnto|orcameto|orzamento)(s?)\b", r"orcamento\1", t)
+    t = re.sub(r"\borc\b(?=\s+\d{1,10}\b)", "orcamento", t)
     t = re.sub(r"\b(?:orc|orcs)\b(?!-)", "orcamentos", t)
     t = re.sub(r"\b(?:qtd|qte)\b", "quantidade", t)
     return re.sub(r"\b(?:qts|qtos|qtas)\b", lambda m: "quantas" if m[0]=="qtas" else "quantos", t)

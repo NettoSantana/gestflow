@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_audit_regression.py
-# Último recode: 2026-12-19 18:23 (America/Bahia)
-# Motivo: regressões do diálogo, escopo, valores, isolamento e fila WhatsApp em ambiente fictício.
+# Último recode: 2026-12-19 18:40 (America/Bahia)
+# Motivo: regressões do diálogo, escopo, valores, isolamento, fila e consulta por código curto (caso 94).
 """Run only in isolated DEV; no credentials or network required."""
 import json
 import os
@@ -149,6 +149,14 @@ class Dialogue(unittest.TestCase):
             self.assertTrue(result.startswith("__WA_ORCAMENTO_CRIADO__:"),result)
             self.assertEqual(f.count(),1)
             f.send("APROVAR RASCUNHO")
+            self.assertEqual(f.count(),1)
+            # Caso 94: consulta somente do orçamento referido, sem lista paginada.
+            f.conn.execute("UPDATE orcamentos SET numero='ORC-2026-0087'")
+            f.conn.commit()
+            answer=f.send("qual foi o valor do orc 87?")
+            self.assertIn("ORC-2026-0087",answer)
+            self.assertIn("R$ 4.200,00",answer)
+            self.assertNotIn("registro(s)",answer)
             self.assertEqual(f.count(),1)
 
 
