@@ -1,6 +1,6 @@
-# Caminho: GESTFLOW/apps/gestflow/app.py
-# Último recode: 2026-12-19 05:10 -0300
-# Motivo: filtros e cálculos de orçamentos, edição e recuperação segura do rascunho WhatsApp.
+# Caminho: NettoSantana/gestflow/apps/gestflow/app.py
+# Último recode: 2026-12-19T05:35:39-03:00
+# Motivo: preservar complementos ao substituir atividades e impedir alterações parciais em revisões recusadas.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -3974,10 +3974,14 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
             pedido = wa_agentes.norm(texto).rstrip(". ")
             novo_titulo = _wa_orcamento_identificacao(texto)
             def pendencia():
+                dados.clear()
+                dados.update(json.loads(row["dados_json"]))
                 dados["_revisao_pendente"] = True
                 salvar("escopo_revisao")
                 return ("Não consegui isolar a alteração com segurança. Envie ALTERE O ESCOPO PARA seguido "
                         "da descrição completa revisada. A aprovação está bloqueada.\n\n" + anterior)
+            if dados.get("_revisao_pendente"):
+                return "Há uma revisão pendente. Envie ALTERE O ESCOPO PARA seguido do escopo completo. Nada foi alterado."
             if novo_titulo and re.fullmatch(r"(?:insira no inicio do escopo a )?identificacao literal [^.;,\n]+(?:\. mantenha o restante)?", pedido):
                 titulo = novo_titulo
                 dados["identificacao"] = titulo
@@ -3999,33 +4003,55 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
                 if len(partes) != (2 if pedido.startswith("substitu") else 1):
                     return pendencia()
                 alvo = re.sub(r"^(?:apenas |somente )?(?:a |o )?(?:atividade de )?", "", wa_agentes.norm(partes[0]))
-                trechos = list(re.finditer(r"(?m)^[ \t]*(?:[-•] |\d+[.)] )?([^;\n]+?)[.;]?[ \t]*$", corpo))
-                achados = [x for x in trechos if wa_agentes.norm(x[1]) == alvo]
-                if not achados and alvo and len(wa_agentes.norm(corpo)) == len(corpo):
-                    padrao = r"(?<!\w)" + re.escape(alvo) + r"(?=[.;,\n]|$)"
-                    unicos = list(re.finditer(padrao, wa_agentes.norm(corpo)))
-                    if len(unicos)==1:
-                        x = unicos[0]
-                        if len(partes)==2:
-                            corpo = corpo[:x.start()] + partes[1].upper() + corpo[x.end():]
-                        elif corpo[:x.start()].lower().endswith(" com "):
-                            corpo = corpo[:x.start()-5]+corpo[x.end():]
-                        else:
-                            return pendencia()
-                        if _wa_escopo_com_comando(corpo):
-                            return pendencia()
-                        dados["escopo"] = (titulo + "\n\n" if titulo else "") + corpo
-                        dados["escopo_contexto"] = dados["escopo_fonte_original"] = corpo
-                        salvar("escopo_revisao")
-                        return "*Escopo para revisão*\n"+dados["escopo"]+"\n8 — Aprovar escopo"
-                if len(achados) != 1 or not alvo:
+                if not alvo or (len(partes) == 2 and not partes[1].strip()):
                     return pendencia()
-                item = achados[0]
-                if len(partes)==2:
-                    corpo = corpo[:item.start(1)] + partes[1].upper() + corpo[item.end(1):]
+                # Índices no texto original preservam acentos, marcadores e quebras.
+                palavras = list(re.finditer(r"\S+", corpo))
+                termos = alvo.split()
+                achados = []
+                for i, primeira in enumerate(palavras):
+                    j = i + len(termos) - 1
+                    if j >= len(palavras) or wa_agentes.norm(primeira[0]).rstrip(".,;") != termos[0]:
+                        continue
+                    inicio = primeira.start()
+                    fim = palavras[j].end()
+                    while fim > inicio and corpo[fim-1] in ".,;":
+                        fim -= 1
+                    if "\n" not in corpo[inicio:fim] and wa_agentes.norm(corpo[inicio:fim]) == alvo:
+                        achados.append((inicio, fim))
+                if not achados and len(partes) == 1:
+                    return "Atividade não encontrada no escopo. Nada foi alterado."
+                if len(achados) != 1:
+                    return pendencia()
+                inicio, fim = achados[0]
+                linha = corpo.rfind("\n", 0, inicio) + 1
+                final = corpo.find("\n", fim)
+                if final < 0:
+                    final = len(corpo)
+                prefixo = corpo[linha:inicio]
+                sufixo = corpo[fim:final]
+                marcador = re.fullmatch(r"([ \t]*(?:(?:[-•]|\d+[.)])\s+)?)(?:[ao]\s+)?", prefixo, re.I)
+                isolada = not sufixo.strip(" \t.;")
+                com = re.search(r"\s+com\s+(?:[ao]\s+)?$", prefixo, re.I)
+                if len(partes) == 2:
+                    if marcador:
+                        inicio = linha + len(marcador[1])
+                    elif not (isolada and com):
+                        return pendencia()
+                    if not isolada and not re.match(r"\s+(?:d[aeo]s?|em|n[ao]s?|para|com)\s+", sufixo, re.I):
+                        return pendencia()
+                    novo = partes[1].strip().upper()
+                    if _wa_escopo_com_comando(novo):
+                        return pendencia()
+                    corpo = corpo[:inicio] + novo + corpo[fim:]
+                elif marcador and isolada:
+                    corpo = (corpo[:linha] + corpo[final+1:]).strip()
+                elif com and isolada:
+                    corpo = corpo[:linha+com.start()] + corpo[fim:]
                 else:
-                    corpo = (corpo[:item.start()] + corpo[item.end():]).strip()
-                if not corpo or _wa_escopo_com_comando(corpo):
+                    return pendencia()
+                if (not corpo or wa_agentes.norm(corpo).rstrip(".:") == "atividades previstas"
+                        or len(corpo)>12000 or _wa_escopo_com_comando(corpo)):
                     return pendencia()
                 dados["escopo_fonte_original"] = corpo
             elif re.match(r"^(?:retire|remova|exclua|retirar|remover|excluir)\b", pedido):
@@ -4068,8 +4094,6 @@ def _wa_orcamento_receber(conn: sqlite3.Connection, remetente: str, texto: str, 
                     dados["escopo_fonte_original"] = "\n".join(
                         trecho for trecho in re.split(r"[\n.!?;]+", fonte)
                         if not re.search(r"\bmateria(?:is|l)\b", trecho, re.I)) or corpo
-            if dados.get("_revisao_pendente"):
-                return pendencia()
             if etapa == "escopo_revisao" and not novo_titulo:
                 salvar(etapa)
                 return "*Escopo para revisão*\n" + dados["escopo"] + "\n\n8 — Aprovar escopo"

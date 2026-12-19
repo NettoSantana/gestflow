@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-19 05:23 -0300
-# Motivo: separar o cliente dos conectivos em consultas com limite de valor.
+# Último recode: 2026-12-19T05:31:17-03:00
+# Motivo: executar sequências de rascunho exclusivamente no SQLite fictício do NETTAUDIT DEV.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1771,7 +1771,37 @@ def _provar_conversa_dev(a, conn, tel, caso, estado, oficiais):
             "commit": os.getenv("RAILWAY_GIT_COMMIT_SHA", "")}, 200
 
 
-def provar_operacao_dev(a, caso):
+def _provar_rascunho_dev(a, conn, tel, passos, estado, oficiais):
+    # O chamador já criou a identidade fictícia e abriu a transação privada.
+    if (os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() != "dev"
+            or getattr(transacao.get(), "conn", None) is not conn
+            or conn.execute("PRAGMA database_list").fetchone()[2] or oficiais()):
+        raise PermissionError("Rascunho requer banco privado DEV")
+    conn.execute("UPDATE clientes SET nome='APTAR' WHERE id=1 AND empresa_id=1")
+    conn.execute("INSERT INTO clientes(id,empresa_id,nome,status) VALUES(2,1,'TESTE GF 1512 Q73','ativo')")
+    dados = dict(cliente_id=1, cliente="APTAR", escopo="LAUDO DE SPDA.", valor="3.500,00",
+                 pagamento="Faturado 30 dias", prazo="10 dias úteis", validade="15 dias")
+    dados["escopo_contexto"] = dados["escopo_fonte_original"] = dados["escopo"]
+    conn.execute("""UPDATE whatsapp_orcamento_rascunhos SET etapa='confirmacao',dados_json=?
+                    WHERE telefone=? AND usuario_id=1 AND empresa_id=1""", (json.dumps(dados), tel))
+    historico = []
+    for msg in passos:
+        antes, n = estado(), len(oficiais())
+        resposta = a._wa_orcamento_receber(conn, tel, msg, "text")
+        candidato = resposta.startswith("__WA_ORCAMENTO_IA__:")
+        if candidato:
+            texto = (estado() or {}).get("data", {}).get("escopo_contexto", "")
+            resposta = a._wa_orcamento_ia_resolver(tel, resposta.split(":", 1)[1], candidato_auditoria=texto or "")
+        depois = estado()
+        historico.append(dict(message=msg, answer=resposta, before=antes, after=depois,
+                              count_before=n, count_after=len(oficiais()), injected=candidato))
+        if historico[-1]["count_after"] or resposta.startswith("__WA_ORCAMENTO_"):
+            break
+    return dict(answer=historico[-1]["answer"], transport="simulated", commit=os.getenv("RAILWAY_GIT_COMMIT_SHA",""),
+                operational_proof=dict(case=375, scope="draft_memory_dev", external_send=False, trace=historico)), 200
+
+
+def provar_operacao_dev(a, caso, passos=None):
     """Executa o fluxo real sobre esquema DEV vazio, sem dados comerciais ou transporte."""
     import sqlite3
     from contextlib import closing, ExitStack
@@ -1813,6 +1843,8 @@ def provar_operacao_dev(a, caso):
                 inicial = estado()
                 if not inicial or inicial["stage"] != "cliente":
                     return {"error": "draft_start_failed"}, 503
+                if caso == 375:
+                    return _provar_rascunho_dev(a, conn, tel, passos, estado, oficiais)
                 if caso in _CONVERSAS_DEV:
                     return _provar_conversa_dev(a, conn, tel, caso, estado, oficiais)
                 if caso == 299:
@@ -2018,6 +2050,16 @@ def simular(a, request):
         return {"error": "invalid_body"}, 400
     if "operational_case" in body:
         caso_operacional = body["operational_case"]
+        if type(caso_operacional) is int and caso_operacional == 375:
+            if not copia or not dev or "security_case" in body:
+                return {"error": "dev_fixture_required"}, 403
+            ctx = body.get("context")
+            passos = ctx.get("steps") if isinstance(ctx, dict) else None
+            if (not isinstance(passos, list) or not 1 <= len(passos) <= 40
+                    or any(not isinstance(m, str) or not m.strip() or len(m)>700 for m in passos)
+                    or sum(map(len, passos)) > 9000):
+                return {"error": "invalid_draft_steps"}, 400
+            return provar_operacao_dev(a, 375, passos)
         if not copia or not dev or type(caso_operacional) is not int or caso_operacional not in (*range(281, 301), *_CONVERSAS_DEV, 331, 370, 371):
             return {"error": "invalid_operational_case"}, 403
         return provar_operacao_dev(a, caso_operacional)
