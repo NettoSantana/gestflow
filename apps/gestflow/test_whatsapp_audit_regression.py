@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_audit_regression.py
-# Último recode: 2026-12-19 18:40 (America/Bahia)
-# Motivo: regressões do diálogo, escopo, valores, isolamento, fila e consulta por código curto (caso 94).
+# Último recode: 2026-12-19 18:49 (America/Bahia)
+# Motivo: regressões do diálogo, escopo, valores, isolamento, fila e consulta por código curto e autorização da fila sem requisição.
 """Run only in isolated DEV; no credentials or network required."""
 import json
 import os
@@ -256,6 +256,22 @@ class Outbox(unittest.TestCase):
     def states(self):
         with closing(self.connect()) as c:
             return [(r[0],r[1]) for r in c.execute("SELECT state,attempts FROM wa_outbox ORDER BY id")]
+    def test_worker_authorization_without_request(self):
+        from unittest.mock import patch
+        db=Path(self.tmp.name)/"identity.db"
+        with Fixture() as f, closing(sqlite3.connect(db)) as dest:
+            f.conn.backup(dest)
+            row={"identity":json.dumps(f.key),"origin":TEL,"recipient":TEL,"kind":"text"}
+        def connect_identity():
+            conn=sqlite3.connect(db)
+            conn.row_factory=sqlite3.Row
+            return conn
+        with patch.object(a,"conectar_db",connect_identity), patch.object(a,"_wa_vinculo_habilitado",return_value=True):
+            self.assertTrue(a._wa_outbox_autorizado(row))
+            self.assertFalse(a._wa_outbox_autorizado(dict(row,recipient="5511888888888")))
+            with closing(connect_identity()) as c,c:
+                c.execute("UPDATE whatsapp_vinculos SET revogado_em=1")
+            self.assertFalse(a._wa_outbox_autorizado(row))
     def test_pair_rate_fifo_restart(self):
         self.assertTrue(self.step(1000,(False,"",{"error":{"code":131056}})))
         self.assertFalse(self.step(1007,(True,"",{"messages":[{"id":"m1"}]})))
