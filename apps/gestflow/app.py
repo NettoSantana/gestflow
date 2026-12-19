@@ -1,6 +1,6 @@
 # Caminho: NettoSantana/gestflow/apps/gestflow/app.py
-# Último recode: 2026-12-19 18:14 (America/Bahia)
-# Motivo: corrigir edição de escopo, dados fora de ordem, identificação e confirmação textual; proteger respostas WhatsApp.
+# Último recode: 2026-12-19 18:49 (America/Bahia)
+# Motivo: corrigir edição de escopo, dados fora de ordem, identificação e confirmação textual; proteger respostas WhatsApp e validar permissões da fila em contexto isolado.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -50146,6 +50146,11 @@ def enviar_whatsapp_modulo(modulo: str, registro_id: int) -> Response:
     )
 
 def _wa_outbox_autorizado(row):
+    # O worker não possui requisição ou sessão de usuário. O vínculo é revalidado pelo banco.
+    with app.test_request_context("/assistente/whatsapp/fila-interna"):
+        return _wa_outbox_validar_vinculo(row)
+
+def _wa_outbox_validar_vinculo(row):
     chave = tuple(json.loads(row["identity"]))
     origem, destino = row["origin"], row["recipient"]
     if not _wa_vinculo_resposta_autorizada(origem, chave):
