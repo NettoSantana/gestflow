@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-19 05:13 -0300
-# Motivo: filtros e cálculos de orçamentos, edição e recuperação segura do rascunho WhatsApp.
+# Último recode: 2026-12-19 05:23 -0300
+# Motivo: separar o cliente dos conectivos em consultas com limite de valor.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -567,6 +567,8 @@ class Contexto:
             texto = re.sub(r"\bde orcamentos?\b", "", texto)
             texto = re.sub(r"\bexistem?\b|[?.!,]+.*$", "", texto).strip()
             texto = re.sub(r"\s+de\s*$", "", texto)
+            if limite_min is not None or limite_max is not None:
+                texto = re.sub(r"\s+(?:que )?(?:tem|possuem|com)$", "", texto)
             clientes = re.findall(r"\b(?:da|do|de|pra|para|na|cliente) (?:cliente )?([a-z0-9][\w .&-]*)", texto)
             clientes = [c.strip() for c in re.split(r" e (?:(?:da|do|de|das|dos) )?", clientes[-1])] if clientes else []
             clientes = [re.sub(r" (?:abertos?|cancelados?|enviados?|finalizados?)$", "", c) for c in clientes
