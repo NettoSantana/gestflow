@@ -1,5 +1,5 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-19 05:04 -0300
+# Último recode: 2026-12-19 05:10 -0300
 # Motivo: filtros e cálculos de orçamentos, edição e recuperação segura do rascunho WhatsApp.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
@@ -442,6 +442,9 @@ class Contexto:
             elif limite[1] in ("no minimo", "a partir de") or limite[3] == "ou mais":
                 limite_min = quantia
         t = re.sub(r"(?:(?:ate|no maximo|no minimo|a partir de)\s+)?r\$\s*\d+(?:\.\d{3})*(?:,\d{1,2})?(?:\s+(?:ou mais|ou menos))?", "", t)
+        t = re.sub(r"\bnao (?:foram |estao )?cancelad[oa]s?\b|\bsem (?:as )?propostas canceladas\b", "sem cancelados", t)
+        t = re.sub(r"\b(?:estao |foram )?(abert|cancelad|finalizad|enviad|aprovad)as\b", r"\1os", t)
+        t = re.sub(r"\bem aberto\b", "aberto", t)
         incluir = bool(re.search(r"\b(?:incluindo|com|inclusive|inclua) (?:os )?cancelados?", t))
         t = re.sub(r"\b(?:incluindo|com|inclusive|inclua) (?:os )?cancelados?", "", t).strip()
         intervalo = []
@@ -527,8 +530,9 @@ class Contexto:
             ultimo = bool(re.search(r"\bultim[oa]\b|mais recente", t))
             maior = bool(re.search("maior|mais caro", t))
             menor = bool(re.search("menor|mais barato", t))
-            contar = bool(re.search(r"\b(?:quantos|quantas)\b", t)) and not re.search(r"\b(?:valor|total|soma|somar|some)\b", t)
-            total = bool(re.search(r"\b(?:total|totais|quanto|quantos|quantas|soma|somar|some|compare|comparar)\b", t))
+            extremos = maior and menor and "diferenca" in t
+            contar = "quantidade" in t or bool(re.search(r"\b(?:quantos|quantas)\b", t)) and not re.search(r"\b(?:valor|soma|somar|some)\b", t)
+            total = bool(re.search(r"\b(?:total|totais|quanto|quantos|quantas|somam|soma|somar|some|compare|comparar)\b", t))
             if re.fullmatch(r"(?:e )?sem (?:os )?cancelados?", t) and q.get("operacao") == "total":
                 total = True
             if not (ultimo or maior or menor) and (tema or re.search(r"\b(?:dele|desse|deste orcamento|ele|status)\b", t)):
@@ -552,12 +556,14 @@ class Contexto:
             if not st and not sem and re.search(r"\b(?:aprovados?|pendentes?|abertos?|cancelados?|finalizados?|enviados?)\b", t):
                 return "Situação não configurada. Disponíveis: " + ", ".join(nomes.values())
             texto = re.sub(r"\b(?:do|de|deste|desse|neste|este|nesse|esse) mes(?: passado| anterior)?\b", "", t)
+            texto = re.sub(r"\b(?:de |em )?(?:"+"|".join(meses)+r")(?: (?:de )?\d{4})?\b", "", texto)
+            texto = re.sub(r"^.*?\bquantidade de ", "", texto)
             texto = re.sub(r"\b(?:de |desde |entre |em |no dia )?DATA(?: (?:ate|a|e) DATA)?|\b(?:de |desde )?(?:hoje|ontem)|\b(?:nesta|esta|desta|essa|nessa) semana\b", "", texto)
             texto = re.sub(r"\b(?:nao cancelados?|aprovados?|pendentes?|cancelados?|abertos?|enviados?|finalizados?)\b", "", texto)
             texto = re.sub(r"\b(?:do|da) (?:ultim[oa]|mais recente) (?:orcamento|proposta)\b", "", texto)
             texto = re.sub(r"\btenho\b|\bde (?:maior|menor) valor\b", "", texto)
             texto = re.sub(r"\b(?:sem|no total)\b.*", "", texto)
-            texto = re.sub(r"\bem (?!orcamentos?\b).*", "", texto)
+            texto = re.sub(r"\bem reais\b", "", texto)
             texto = re.sub(r"\bde orcamentos?\b", "", texto)
             texto = re.sub(r"\bexistem?\b|[?.!,]+.*$", "", texto).strip()
             texto = re.sub(r"\s+de\s*$", "", texto)
@@ -571,7 +577,8 @@ class Contexto:
             if not clientes and not global_ and t and any(t in norm(r["cliente"] or "") for r in rows):
                 clientes = [t]
             contexto = bool(re.search(r"\b(?:deles|dessa empresa|desta empresa|dessa consulta|mesmos)\b", t))
-            if not clientes and not global_ and (contexto or contar or total or st or sem or mes or intervalo or t.startswith("e ") or ultimo or maior or menor):
+            complemento = contexto or t.startswith("e ") or not re.search(r"\b(?:orcamentos?|propostas?)\b", t)
+            if not clientes and not global_ and complemento:
                 if q.get("cliente"):
                     clientes = [q["cliente"]]
                 elif contexto and selecionado:
@@ -634,6 +641,10 @@ class Contexto:
             if not encontrados:
                 salvar()
                 return "Nenhum orçamento encontrado para esses filtros."
+            if extremos:
+                salvar()
+                valores = list(map(valor,encontrados))
+                return "Diferença entre maior e menor: " + moeda(max(valores)-min(valores))
             if ultimo or maior or menor:
                 return ficha(max(encontrados, key=valor) if maior else min(encontrados, key=valor) if menor else encontrados[0])
             if contar:
@@ -1350,12 +1361,15 @@ def esclarecer_edicao(a, texto):
 
 def edicao_comercial(texto):
     original = texto.strip().rstrip(". ")
+    original = re.sub(r"[, ]+por favor$", "", original, flags=re.I)
+    original = re.sub(r"^mantenha (?:o |a )?\w+ e (?=(?:altere|mude|ajuste) )", "", original, flags=re.I)
+    original = re.sub(r"\bpre[çc]o\b", "valor", original, count=1, flags=re.I)
     original = re.sub(r"^(?:por favor,? |quero que )", "", original, flags=re.I)
     original = re.sub(r"^(?:coloque|deixe|defina|fixe|passe)\b", "altere", original, flags=re.I)
     original = re.sub(r"\s+de\s+[\d.,]+(?: dias?)?\s+para\s+", " para ", original, flags=re.I)
     campo = r"(?:valor(?: global| total)?|prazo(?: de entrega)?|entrega|validade|pagamento|condi[çc][aã]o de pagamento)"
     verbo = r"(?:mud[ae]|alter[ae]|ajuste|corrija|corrigindo|troque|atualize|edite)"
-    inicio = rf"(?:{verbo}[, ]+\s*(?:(?:s[oó]|apenas) )?)?(?:[oa] )?"
+    inicio = rf"(?:{verbo}[, ]+\s*(?:(?:s[oó]|apenas|somente) )?)?(?:[oa] )?"
     if re.match(rf"^{verbo} (?:o )?or[çc]amento (?:pra|para) (?:R\$|[0-9])", original, re.I):
         original = re.sub(r"or[çc]amento", "valor", original, count=1, flags=re.I)
     original = re.sub(r"^corrigindo,\s*", "corrigindo ", original, flags=re.I)
@@ -1385,6 +1399,8 @@ def edicao_comercial(texto):
 
 def intencao_rascunho(texto):
     t = norm(texto).rstrip(".!? ")
+    if re.match(r"^nao (?:mude|troque|altere|ajuste|substitua)\b", t):
+        return "pausar"
     if re.match(r"^nao (?:e pra|e para|quero|vamos) (?:fechar|aprovar|alterar|mudar|cancelar|confirmar)\b", t):
         return "pausar"
     if re.match(r"^(?:quanto ficou|qual (?:e )?o valor).*mao de obra", t):
@@ -1405,6 +1421,8 @@ def intencao_rascunho(texto):
         return "gerar"
     if re.match(r"^(?:substitua|substituir|identifique como|revise o escopo|reorganize o escopo|inclua|adicione|insira|acrescente)\b", t):
         return "revisar"
+    if re.match(r"^(?:desfaca|desfazer|o cliente continua|qual (?:e )?a validade atual)\b", t):
+        return "rascunho"
     if re.fullmatch(r"desfazer|desfaca(?: a ultima alteracao)?|previa|qual (?:e )?o cliente(?: atual| do rascunho)?", t):
         return "rascunho"
     if re.match(r"^(?:retire|remova|exclua|retirar|remover|excluir|inclua|adicione|insira|acrescente|identificacao literal)\b", t):
@@ -1458,6 +1476,8 @@ def consulta_textual(t, m):
     if m == "menu" and t in ("voltar", "cancelar", "continuar", "continuar rascunho"):
         return True
     if m in ("menu", "gerador", "orc_menu") and "rascunho" in t and re.search(r"\b(?:status|situacao|estado|existe|tenho)\b", t):
+        return True
+    if m in ("", "menu", "orc_menu") and re.search(r"\b(?:total|somam|soma|quanto)\b",t) and re.search(r"\b(?:carteira|cancelados|finalizado|da|do)\b",t):
         return True
     if not re.search(r"\b(?:orc(?!-)|orcs|orcamntos?|orcametos?|orcamentos?|propostas?)\b", t):
         return False
