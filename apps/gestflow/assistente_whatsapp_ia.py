@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-19 18:40 (America/Bahia)
-# Motivo: preservar consultas por código curto abreviado (caso 94), além de saudações, dados e confirmações de revisão.
+# Último recode: 2026-12-19 19:56 (America/Bahia)
+# Motivo: Integrar diálogo natural e revisão dos módulos ao contexto e às confirmações do assistente; preservar os orçamentos.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -9,6 +9,8 @@ import assistente_cadastros as cadastro
 import assistente_financeiro as financeiro
 import assistente_os as ordem
 import painel_orcamento_whatsapp as painel
+import assistente_modulos as modulos
+import copy
 
 transacao = contextvars.ContextVar("wa_transacao", default=None)
 
@@ -128,12 +130,13 @@ Números sem separador de milhar. Responda em português brasileiro. Hoje é """
     return dados["texto"]
 
 
-MODS = {"gerador": gerador, "cadastro": cadastro, "os": ordem, "baixa": financeiro, "status": ordem}
+MODS = {"gerador": gerador, "cadastro": cadastro, "os": ordem, "baixa": financeiro, "status": ordem, "lancamento": financeiro.Lancamento}
 COMANDOS = {
     "gerador": "GERAR ORÇAMENTO",
     "cadastro": "CONFIRMAR CADASTRO",
     "os": "CONFIRMAR OS",
     "baixa": "CONFIRMAR BAIXA",
+    "lancamento": "CONFIRMAR LANÇAMENTO",
     "status": "CONFIRMAR ALTERAÇÃO",
 }
 FILTRO = " WHERE telefone=? AND usuario_id=? AND empresa_id=? AND versao=? AND vinculo=?"
@@ -168,6 +171,7 @@ AJUDA = {
     "cadastro": "Envie o tipo e os dados do cliente, fornecedor, funcionário, produto ou serviço.",
     "os": "Informe cliente, técnico, atividade e previsão. Envie LISTAR OS para consultar.",
     "baixa": "Informe o ID.",
+    "lancamento": "Qual lançamento? 1 — Despesa paga; 2 — Recebimento realizado; 3 — Conta a pagar; 4 — Conta a receber. Ou envie NOVA CONTA A PAGAR/RECEBER e os dados.",
     "status": "Informe o ID da OS.",
 }
 
@@ -271,6 +275,8 @@ class Contexto:
             )
 
     def acesso(self, m):
+        if m == "lancamento":
+            self.exigir("financeiro", "criar")
         if m == "gerador":
             self.exigir("gerador_orcamentos", "criar")
             self.exigir("orcamentos", "criar")
@@ -729,6 +735,16 @@ class Contexto:
         ).fetchall()
         return list(dict.fromkeys(r["nome"] for r in rows if r["nome"]))
 
+    def orcamento_conversivel(self, r):
+        if not r:
+            return False
+        st = norm(str(r["status"])).replace("_", " ")
+        nome = norm(self.a.nome_status_orcamento(r["status"]))
+        if any(x in st + " " + nome for x in ("cancel", "reprov", "recus", "rejeit", "perdid")):
+            return False
+        return bool(st in ("aprovado", "aceito", "aprovada", "aceita") or nome in ("aprovado", "aprovada", "aceito", "aceita")
+                    or self.a.status_final_orcamento(r["status"]))
+
     def converter_os(self, texto, tipo, iniciar=False):
         self.exigir("orcamentos")
         self.exigir("ordens_servico", "criar")
@@ -744,9 +760,9 @@ class Contexto:
         oid = d.get("id")
         if not iniciar and oid and t in ("1", "confirmar os", "confirmar conversao") and tipo == "text":
             registro = self.a.buscar_orcamento_por_id(oid)
-            if not registro:
+            if not self.orcamento_conversivel(registro):
                 guardar({})
-                return "Orçamento indisponível. Informe outro número ou cliente.", None
+                return "Orçamento indisponível ou não aprovado. Informe outro número ou cliente.", None
             itens = self.a.listar_orcamento_itens(oid)
             assinatura = hashlib.sha256(json.dumps([registro, itens], sort_keys=True, default=str).encode()).hexdigest()
             if assinatura == d.get("assinatura"):
@@ -771,7 +787,9 @@ class Contexto:
         elif not iniciar and oid and t in ("confirmar os", "confirmar conversao", "1"):
             return "Confirme a conversão por texto.", None
         if iniciar:
-            t = ""
+            ref = re.search(r"\b(orc-\d{4}-\d+|#\d+)\b", t)
+            pessoa = re.search(r"\b(?:da|do|cliente) (.+?)(?: em (?:os|ordem de servico)|$)", t)
+            t = ref[1].lstrip("#") if ref else pessoa[1].strip() if pessoa else ""
         if not t:
             guardar({})
             return "Qual o cliente ou número do orçamento que deseja transformar em OS?", None
@@ -800,6 +818,9 @@ class Contexto:
         if existente:
             self.salvar({})
             return f"Já existe a OS {existente['numero']} vinculada. Envie PDF OS {existente['id']}.", None
+        if not self.orcamento_conversivel(registro):
+            guardar({})
+            return "O orçamento precisa estar aprovado para converter em OS.", None
         itens = self.a.listar_orcamento_itens(oid)
         assinatura = hashlib.sha256(json.dumps([registro, itens], sort_keys=True, default=str).encode()).hexdigest()
         guardar(dict(id=oid, assinatura=assinatura))
@@ -911,7 +932,7 @@ class Contexto:
             msg += "\nRevisar no painel • " + raiz.rstrip("/") + "/orcamentos/gerador/whatsapp"
         if ok:
             msg += "\n\nPara gravar, digite *" + COMANDOS[m] + "*."
-        if m in ("gerador", "cadastro", "os"):
+        if m in ("gerador", "cadastro", "os", "lancamento"):
             msg += "\nEnvie ajustes por texto ou áudio. Use VOLTAR para desfazer."
         msg += "\nCANCELAR descarta este rascunho."
         return msg, args[0] if m == "gerador" and args[0]["custo_total"] else None
@@ -954,6 +975,97 @@ class Contexto:
                 anterior = dict(self.info)
             self.salvar(dict(m="menu", fluxo_suspenso=anterior) if anterior else {"m": "menu"})
             return MENU, None
+        if tipo in ("text", "audio"):
+            # Read-only cross-module consultations precede draft interpretation.
+            pedido_orcamento = bool(re.search(r"\b(?:orcamentos?|orc|orcs|propostas?)\b", _normalizar_consulta_orcamento(t)))
+            if not pedido_orcamento and (not modulos.cautela(t) or re.match(r"^(?:qual|quais|quanto|quantos|quantas)\b", t)):
+                consulta = modulos.consulta(self, t, m)
+                if consulta is not None:
+                    ativo = m in MODS or self.info.get("fluxo_suspenso") or ctx["etapas"]
+                    return consulta + ("\nRascunho preservado. Envie CONTINUAR." if ativo else ""), None
+            if m in MODS and modulos.cautela(t):
+                return "Nada foi alterado. Informe o campo e o novo valor quando desejar continuar.", None
+            destino = modulos.identificar(t)
+            if m in MODS and ((destino and destino != m and re.match(r"^(?:quero|preciso|novo|nova|criar|crie|abrir|abra|cadastrar|cadastre|gerador|financeiro|lancar|registre)\b",t))
+                              or criacao_orcamento(t) and m!="gerador"):
+                return "Já existe um rascunho. Envie CONTINUAR ou CANCELAR antes de criar outro.", None
+            if m in ("","menu","orc_menu","orc_consulta") and not ctx["etapas"] and tipo=="text":
+                try:
+                    texto=modulos.comando_operacional(self,texto,t)
+                    t=norm(texto).strip("!?. ")
+                except ValueError:
+                    return "Registro não localizado para esta empresa.",None
+
+            if m in MODS and t in ("desfaca a ultima alteracao", "desfazer a ultima alteracao", "retomar", "continue", "continuar rascunho", "mostrar previa", "ver previa"):
+                t = "voltar" if t.startswith("desf") else "continuar"
+            if m in MODS and (aceite_escopo(texto) or t in ("sim pode gravar", "sim pode confirmar")):
+                return ("Confira a prévia. Para gravar esta operação, digite " + COMANDOS[m] + "." if self.info.get("assinatura")
+                        else "A prévia ainda está incompleta. Envie CONTINUAR para conferir os dados pendentes."), None
+            if m in MODS and tipo == "text" and t in ("pode " + norm(COMANDOS[m]), "sim, " + norm(COMANDOS[m])):
+                t = norm(COMANDOS[m])
+            if "financeiro" in ctx["etapas"] and m in ("", "menu", "orc_menu", "orc_consulta"):
+                if m == "menu" and t.isdigit():
+                    return "Há um financeiro em andamento. Envie CONTINUAR FINANCEIRO antes de escolher ou confirmar.",None
+                if t in ("continuar", "continuar rascunho", "retomar", "continuar financeiro"):
+                    self.travar()
+                    if m:
+                        self.salvar({})
+                    return a._wa_financeiro_receber(self.conn, self.tel, "continuar financeiro", "text"), None
+                if t in ("1", "aprovar financeiro") and ctx["etapas"]["financeiro"] == "confirmacao":
+                    self.exigir("financeiro", "aprovar")
+                    if tipo != "text" or m == "menu":
+                        return "Retome o financeiro e confirme por texto.", None
+                if modulos.cautela(t):
+                    return "Nada foi alterado. Envie CONTINUAR FINANCEIRO.", None
+            if m in ("", "menu", "orc_menu", "orc_consulta") and self.info.get("fluxo_suspenso"):
+                if modulos.identificar(t) or (m == "menu" and t in ("1","2","3","4","5")) or criacao_orcamento(t):
+                    return "Existe um rascunho suspenso. Envie CONTINUAR e conclua ou cancele antes de iniciar outro.", None
+            if m in ("", "menu", "orc_menu", "orc_consulta") and not ctx["etapas"]:
+                if m == "menu" and t in ("2","4","5","6","7") and tipo == "text":
+                    texto = {"2":"financeiro","4":"cadastros","5":"gerador","6":"contas a pagar","7":"contas a receber"}[t]
+                    t = norm(texto)
+                    if t in ("contas a pagar","contas a receber"):
+                        return financeiro.consulta(self,t), None
+                alvo = modulos.identificar(t)
+                # The established OS conversion and global-budget flows keep priority.
+                if alvo and (not pedido_orcamento or alvo=="gerador" or alvo=="os" and not re.search(r"\b(?:convert\w*|transform\w*|convers\w*|ger\w*)\b",t)) and not consulta_textual(t,m):
+                    self.acesso(alvo)
+                    if alvo == "os" and t in ("ordem de servico","ordens de servico"):
+                        self.salvar({"m":"os_menu"})
+                        return MENU_OS,None
+                    if t in ("financeiro","novo financeiro","cadastros","cadastro","gerador","gerador de orcamentos","nova os","criar os"):
+                        self.salvar({"m":alvo})
+                        return AJUDA[alvo],None
+                    try:
+                        novos = modulos.campos(alvo,texto,{},a.hoje_empresa())
+                    except ValueError:
+                        return "Confira os dados informados. Nenhum registro foi criado.",None
+                    if novos is not None:
+                        return self.revisar(alvo,novos,[])
+                    # A module request without known fields starts a draft; complex
+                    # content may be parsed by the existing IA only if configured.
+                    if not api:
+                        self.salvar({"m":alvo})
+                        return AJUDA[alvo],None
+                    m = alvo
+                    d,hist = {},[]
+                    if tipo in ("text","audio") and not modulos.cautela(t):
+                        novos = extrair(a,MODS[alvo],texto,{})
+                        return self.revisar(alvo,novos,[])
+            if m in modulos.ALIAS and not ctx["etapas"] and t not in {
+                    "continuar","previa","voltar","desfazer","cancelar","descartar","cancelar rascunho",
+                    "ver escopo","detalhar materiais","detalhar mao de obra",norm(COMANDOS[m])}:
+                if tipo == "audio" and (t.startswith(("confirm","aprov","cancel","gerar orcamento")) or t.isdigit()):
+                    return "Use texto para confirmar, cancelar ou escolher opções numéricas.",None
+                if not (m == "os" and (t.isdigit() or self.info.get("tecnicos_opcoes") and any(norm(x)==t for x in self.info["tecnicos_opcoes"]))):
+                    try:
+                        novos = modulos.campos(m,texto,d,a.hoje_empresa())
+                    except ValueError:
+                        return "Alteração ambígua ou inválida. Seu rascunho foi preservado. Informe o campo e o valor exatos.",None
+                    if novos is not None:
+                        return self.revisar(m,novos,hist+([copy.deepcopy(d)] if d and novos!=d else []))
+                    if not api and not (m=="os" and not self.cliente(self.texto(d,"cliente"))):
+                        return "Informe o campo e o valor desejados; o rascunho foi preservado.",None
         livre = m in ("", "menu", "orc_menu", "orc_consulta") and "financeiro" not in ctx["etapas"]
         if tipo in ("text", "audio") and livre:
             etapa = ctx["etapas"].get("orcamentos")
@@ -1308,7 +1420,7 @@ class Contexto:
             arquivo = a._wa_baixar_midia(mid, phone, True) if anexo else None
             if not api:
                 return "IA indisponível neste ambiente. Use o painel ou envie CANCELAR.", None
-            novos = extrair(a, mod, texto, d, arquivo)
+            novos = modulos.preservar(mod.MODELO, d, extrair(a, mod, texto, d, arquivo))
             if m == "cadastro" and d.get("tipo") and novos.get("tipo") != d["tipo"]:
                 return "Para mudar de tipo de cadastro envie CANCELAR e inicie outro.", None
             return self.revisar(m, novos, hist + ([d] if d else []))
@@ -2222,7 +2334,11 @@ def processar(a, tel, chave, entrada):
         a.app.logger.warning("WA agentes falha=%s linha=%s", type(exc).__name__, local(exc))
         return "Não consegui concluir. Confira os dados e envie CONTINUAR ou CANCELAR."
     if g and a._wa_vinculo_resposta_autorizada(tel, chave):
-        msg = painel.enviar(a, tel, chave, g) + msg
+        # Send the text and private diagram through the same persistent outbound queue.
+        campos = "valor_escolhido custo_total lucro_bruto_estimado custo_mao_obra custo_adicionais_mao_obra venda_mao_obra venda_adicionais_mao_obra custo_material venda_material custo_adicional impostos_estimados administrativo_valor reserva_valor lucro_liquido_estimado margem_liquida_estimada".split()
+        resumo = {k: float(g[k]) for k in campos}
+        msg = "\n".join(f"{k} · {painel.br(v)}" for k,v,_ in painel.linhas(g)) + "\n" + msg
+        return "__WA_MODULO_PREVIA__:" + json.dumps({"msg":msg,"g":resumo},ensure_ascii=False)
     return msg
 
 

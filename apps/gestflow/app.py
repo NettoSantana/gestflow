@@ -1,6 +1,6 @@
-# Caminho: NettoSantana/gestflow/apps/gestflow/app.py
-# Último recode: 2026-12-19 18:49 (America/Bahia)
-# Motivo: corrigir edição de escopo, dados fora de ordem, identificação e confirmação textual; proteger respostas WhatsApp e validar permissões da fila em contexto isolado.
+# Caminho: GESTFLOW/apps/gestflow/app.py
+# Último recode: 2026-12-19 19:56 (America/Bahia)
+# Motivo: Encaminhar PDFs de OS e prévias privadas do Gerador pela fila durável, com revalidação de vínculo e permissões.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -4694,6 +4694,7 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
         if not mensagem or not _wa_vinculo_resposta_autorizada(remetente,chave):
             continue
         acao_pdf = ""
+        anexo_modulo = None
         orcamento_pdf_id = 0
         if mensagem.startswith("__WA_ORCAMENTO_CRIADO__:"):
             orcamento_pdf_id = int(mensagem.split(":", 1)[1])
@@ -4707,6 +4708,13 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             orcamento_pdf_id = int(mensagem.split(":", 1)[1])
             acao_pdf = "cliente"
             mensagem = "Encaminhamento confirmado. Tentando enviar o PDF oficial ao WhatsApp cadastrado do cliente."
+        elif mensagem.startswith("__WA_OS_PDF__:"):
+            anexo_modulo = ("os_pdf", {"id": int(mensagem.split(":",1)[1])})
+            mensagem = "Solicitação de PDF da OS recebida. O relatório será processado na fila."
+        elif mensagem.startswith("__WA_MODULO_PREVIA__:"):
+            dados_previa = json.loads(mensagem.split(":",1)[1])
+            anexo_modulo = ("gerador_image", {"g": dados_previa["g"]})
+            mensagem = dados_previa["msg"]
         elif mensagem.startswith("__WA_ORCAMENTO_IA__:"):
             mensagem = _wa_orcamento_ia_resolver(remetente, mensagem.split(":",1)[1])
         if not mensagem:
@@ -4727,6 +4735,8 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
         if not _wa_vinculo_resposta_autorizada(remetente, chave):
             continue
         entradas = [(remetente, "text", {"body": parte}) for parte in blocos]
+        if anexo_modulo:
+            entradas.append((remetente, *anexo_modulo))
         if acao_pdf and orcamento_pdf_id:
             def incluir_documento(destino, conteudo):
                 entradas.append((destino, "document", {"document": conteudo, "orcamento_id": orcamento_pdf_id,
@@ -50157,6 +50167,19 @@ def _wa_outbox_validar_vinculo(row):
         return False
     if row["kind"] == "text":
         return destino == origem
+    if row["kind"] in ("os_pdf", "gerador_image"):
+        if destino != origem:
+            return False
+        with conectar_db() as conn:
+            try:
+                c = wa_agentes.Contexto(sys.modules[__name__], conn, origem, chave)
+            except PermissionError:
+                return False
+            if row["kind"] == "os_pdf":
+                oid = int(json.loads(row["payload"])["id"])
+                return bool(c.pode("ordens_servico","exportar") and conn.execute(
+                    "SELECT 1 FROM ordens_servico WHERE empresa_id=? AND id=?", (c.eid,oid)).fetchone())
+            return bool(c.pode("gerador_orcamentos","criar") and c.pode("orcamentos","criar"))
     if row["kind"] != "document":
         return False
     payload = json.loads(row["payload"])
@@ -50177,6 +50200,30 @@ def _wa_outbox_validar_vinculo(row):
 
 def _wa_outbox_enviar(row):
     payload = json.loads(row["payload"])
+    if row["kind"] in ("os_pdf","gerador_image"):
+        chave = tuple(json.loads(row["identity"]))
+        with app.test_request_context("/assistente/whatsapp/fila-interna"), conectar_db() as conn:
+            try:
+                c = wa_agentes.Contexto(sys.modules[__name__],conn,row["origin"],chave)
+            except PermissionError:
+                return False,"Permissão alterada",{"code":"authorization_changed"}
+            session.update(c.sess)
+            if not _wa_outbox_validar_vinculo(row):
+                return False,"Permissão alterada",{"code":"authorization_changed"}
+            if row["kind"] == "os_pdf":
+                reg = buscar_ordem_servico_por_id(int(payload["id"]))
+                blob,nome = _gerar_pdf_whatsapp_modulo("ordem_servico",reg)
+                mime,tipo = "application/pdf","document"
+            else:
+                blob,nome = wa_agentes.painel.imagem(payload["g"]),"previa.png"
+                mime,tipo = "image/png","image"
+            ok,detalhe,mid,resposta = _upload_pdf_whatsapp(blob,nome,mime=mime)
+            if not ok:
+                return False,detalhe,resposta
+            if not _wa_outbox_validar_vinculo(row):
+                return False,"Permissão alterada",{"code":"authorization_changed"}
+            conteudo = {"id":mid,"filename":nome} if tipo=="document" else {"id":mid,"caption":"GestFlow • Prévia interna. Não encaminhe ao cliente."}
+            return enviar_payload_whatsapp(row["recipient"],conteudo,tipo=tipo,texto_log="[fila assistente]",vinculo_piloto=True)
     conteudo = payload["document"] if row["kind"] == "document" else payload
     return enviar_payload_whatsapp(row["recipient"], conteudo, tipo=row["kind"],
                                    texto_log="[fila assistente]", vinculo_piloto=True)

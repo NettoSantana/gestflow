@@ -1,6 +1,6 @@
-# Caminho: apps/gestflow/assistente_cadastros.py
-# Último recode: 2026-12-15 01:25:09 (America/Bahia)
-# Motivo: Validar novos cadastros com as rotinas oficiais da empresa.
+# Caminho: GESTFLOW/apps/gestflow/assistente_cadastros.py
+# Último recode: 2026-12-19 19:56 (America/Bahia)
+# Motivo: Consultar os cinco catálogos com isolamento, preservando os validadores de criação e omitindo dados pessoais sensíveis.
 
 import re
 
@@ -83,3 +83,36 @@ def gravar(c, par):
     tipo, reg = par
     getattr(c.a, "salvar_" + tipo + "_db")(reg)
     return "Cadastro concluído • " + reg["nome"]
+
+
+def consulta(c, t):
+    from assistente_modulos import norm
+    tipos = {"cliente": r"clientes?", "fornecedor": r"fornecedores?|fornecedor", "produto": r"produtos?",
+             "servico": r"servicos?", "funcionario": r"funcionarios?"}
+    selecionados = [k for k,v in tipos.items() if re.search(r"\b(?:"+v+r")\b", t)]
+    if len(selecionados)!=1:
+        return "Informe qual cadastro deseja consultar: clientes, fornecedores, produtos, serviços ou funcionários."
+    tipo=selecionados[0]
+    tabela=TIPOS[tipo]
+    c.exigir(tabela)
+    # Explicit allowlist: never disclose CPF, remuneration, or account credentials in a query.
+    cols=["id","nome","status"] + (["codigo","unidade"] if tipo in ("produto","servico") else ["cidade"] if tipo in ("cliente","fornecedor","funcionario") else [])
+    if tipo=="funcionario":
+        cols.append("cargo")
+    rows=[dict(r) for r in c.conn.execute(f"SELECT {','.join(cols)} FROM {tabela} WHERE empresa_id=? ORDER BY nome,id",(c.eid,))]
+    busca=re.search(r"\b(?:nome|chamad[oa]s?|codigo|id)\s*[:#]?\s+(.+)$",t)
+    nomes=sorted({norm(r["nome"]) for r in rows if r["nome"]},key=len,reverse=True)
+    filtro=busca[1].strip() if busca else next((n for n in nomes if re.search(r"(?<!\w)"+re.escape(n)+r"(?!\w)",t)), "")
+    if not filtro:
+        busca=re.search(r"\b(?:"+tipos[tipo]+r")\s+(?:de |da |do )?(.+)$",t)
+        if busca and not re.match(r"^(?:ativos?|ativas?|inativos?|inativas?|cadastrad[oa]s?|todos|todas|existem|temos|tenho|no sistema|da empresa)$",busca[1]):
+            filtro=busca[1].strip()
+    status="inativo" if re.search(r"\binativ",t) else "ativo" if re.search(r"\bativ",t) else ""
+    encontrados=[r for r in rows if (not filtro or filtro in norm(r["nome"]) or filtro==str(r["id"]) or filtro==norm(r.get("codigo","")))
+                 and (not status or norm(r["status"])==status)]
+    if not encontrados:
+        return "Nenhum cadastro encontrado para esta consulta."
+    msg=f"*{tabela.capitalize()} — {len(encontrados)} registro(s)*"
+    if re.search(r"\b(?:quantos|quantas|quantidade|total)\b",t):
+        return msg
+    return msg+"\n"+"\n".join(" • ".join(str(r[k]) for k in cols if r[k] not in (None,"")) for r in encontrados[:20]) + ("\nRefine por nome ou ID." if len(encontrados)>20 else "")

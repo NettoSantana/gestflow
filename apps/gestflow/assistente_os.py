@@ -1,6 +1,6 @@
-# Caminho: apps/gestflow/assistente_os.py
-# Último recode: 2026-12-15 01:25:09 (America/Bahia)
-# Motivo: Abrir, acompanhar e concluir OS pelo canal vinculado.
+# Caminho: GESTFLOW/apps/gestflow/assistente_os.py
+# Último recode: 2026-12-19 19:56 (America/Bahia)
+# Motivo: Consulta contextual, validação de técnico/previsão/serviço e envio do PDF pela fila.
 
 import io, re
 from datetime import date, time
@@ -26,10 +26,18 @@ def preparar(c, d):
         return "Qual o nome exato do cliente ativo da OS?", False, None
     d["cliente"] = cli["nome"]
     f = {"os_" + k: c.texto(d, k) for k in MODELO if k != "itens"}
-    if f["os_data_previsao"]:
+    if not f["os_tecnico"]:
+        return "Informe o técnico ativo.", False, None
+    if not f["os_relato_cliente"]:
+        return "Informe o serviço solicitado.", False, None
+    try:
+        if not f["os_data_previsao"]:
+            return "Informe a previsão da OS.", False, None
         date.fromisoformat(f["os_data_previsao"])
-    if f["os_hora_entrada"]:
-        time.fromisoformat(f["os_hora_entrada"])
+        if f["os_hora_entrada"]:
+            time.fromisoformat(f["os_hora_entrada"])
+    except ValueError:
+        return "Confira data e horário da OS.", False, None
     f.update(os_responsavel=c.v["usuario_nome"], os_data_abertura=a.hoje_empresa().isoformat())
     itens = []
     totais = {"produto": 0, "servico": 0}
@@ -38,7 +46,7 @@ def preparar(c, d):
         p = numero(i.get("valor_unitario"))
         tipo = c.norm(c.texto(i, "tipo"))
         nome = c.texto(i, "descricao")
-        if not q or tipo not in totais or not nome:
+        if not q or tipo not in totais or not nome or not str(i.get("valor_unitario", "")).strip():
             return "Informe tipo, quantidade e descrição de cada item.", False, None
         sub = round(q * p, 2)
         totais[tipo] += sub
@@ -160,10 +168,50 @@ def pdf(c, oid):
     os = c.a.buscar_ordem_servico_por_id(oid)
     if not os or int(os["empresa_id"]) != c.eid:
         return "OS não encontrada."
-    blob, nome = c.a._gerar_pdf_whatsapp_modulo("ordem_servico", os)
-    if not c.a._wa_vinculo_resposta_autorizada(c.tel, c.key[1:]):
-        return ""
-    ok, _, _ = c.a.enviar_whatsapp_documento_bytes(
-        c.tel, blob, nome_arquivo=nome, legenda="OS " + os["numero"], vinculo_piloto=True
-    )
-    return "PDF da OS encaminhado." if ok else "Não consegui enviar o PDF da OS."
+    return "__WA_OS_PDF__:" + str(oid)
+
+
+def consulta(c, t):
+    from assistente_modulos import periodo, norm
+    c.exigir("ordens_servico")
+    try:
+        inicio, fim = periodo(t, c.a.hoje_empresa())
+    except ValueError:
+        return "Confira o período."
+    if inicio > fim:
+        return "Confira a ordem das datas."
+    rows = [dict(r) for r in c.conn.execute(
+        "SELECT id,numero,cliente,status,data_previsao,data_abertura,tecnico,relato_cliente FROM ordens_servico WHERE empresa_id=? ORDER BY id DESC", (c.eid,))]
+    estados = c.a.listar_status_operacional_configurados("ordens_servico")
+    codigos = {norm(str(e["codigo"]).replace("_"," ")): e["codigo"] for e in estados}
+    codigos.update({norm(e["nome"]): e["codigo"] for e in estados})
+    status = next((v for k,v in sorted(codigos.items(),key=lambda x:len(x[0]),reverse=True) if re.search(r"\b"+re.escape(k)+r"(?:s)?\b",t)), "")
+    if not status:
+        aliases = {"aberta":"aberto", "abertas":"aberto", "finalizada":"finalizado", "finalizadas":"finalizado",
+                   "cancelada":"cancelado", "canceladas":"cancelado", "em andamento":"em andamento"}
+        status = next((codigos[v] for k,v in aliases.items() if k in t and v in codigos), "")
+    numero = re.search(r"\b(os-\d{4}-\d+|os\s+#?\d{1,10}|id\s+\d{1,10})\b", t)
+    nomes = sorted({norm(r["cliente"]) for r in rows if r["cliente"]}, key=len, reverse=True)
+    cliente = next((n for n in nomes if re.search(r"(?<!\w)"+re.escape(n)+r"(?!\w)",t)), "")
+    if not cliente:
+        m = re.search(r"\b(?:os|ordens? de servico) (?:da|do|de|para|cliente) (.+?)(?=\s+(?:hoje|amanha|ontem|neste|no mes|na semana|abertas|finalizadas|em andamento|de \d)|$)",t)
+        if m:
+            cliente=m[1].strip()
+    if numero:
+        ref=numero[1].split()[-1].lstrip("#")
+        rows=[r for r in rows if ref in (str(r["id"]), norm(r["numero"]))]
+    tecnico = re.search(r"\btecnico (.+?)(?=\s+(?:hoje|amanha|neste|no mes|na semana)|$)",t)
+    encontrados=[r for r in rows if (not cliente or cliente in norm(r["cliente"] or ""))
+                 and (not status or str(r["status"]) == status)
+                 and (not tecnico or tecnico[1] in norm(r["tecnico"] or ""))
+                 and (inicio=="0000-00-00" and fim=="9999-12-31" or inicio <= str(r["data_abertura"] if "abertura" in t else r["data_previsao"] or "") <= fim)]
+    if not encontrados:
+        return "Nenhuma OS encontrada para esta consulta."
+    msg=f"*Ordens de serviço — {len(encontrados)} registro(s)*"
+    if re.search(r"\b(?:quantos|quantas|quantidade|total)\b", t):
+        return msg
+    if numero and len(encontrados)==1:
+        r=encontrados[0]
+        return (f"{r['numero']} • ID {r['id']} • {r['cliente']} • {r['status']}\nTécnico: {r['tecnico'] or 'Não informado'}"
+                f"\nPrevisão: {r['data_previsao'] or 'Não informada'}\nServiço: {r['relato_cliente'] or 'Não informado'}")
+    return msg+"\n"+"\n".join(f"ID {r['id']} • {r['numero']} • {r['cliente']} • {r['status']} • {r['data_previsao'] or '-'}" for r in encontrados[:15]) + ("\nRefine os filtros para ver outros registros." if len(encontrados)>15 else "")+"\nEnvie PDF OS e o ID para o relatório."

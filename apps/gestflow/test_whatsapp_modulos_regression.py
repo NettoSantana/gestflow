@@ -1,0 +1,520 @@
+# Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
+# Último recode: 2026-12-19 19:56 (America/Bahia)
+# Motivo: Homologação isolada dos módulos, permissões, edição, fila e idempotência sem transporte real.
+import copy
+import json
+import unittest
+from datetime import timedelta
+from unittest.mock import patch
+
+import assistente_modulos as mod
+from test_whatsapp_audit_regression import Fixture, a, w, TEL
+
+
+class ModFixture(Fixture):
+    def __enter__(self):
+        super().__enter__()
+        c=self.conn
+        self.today=a.hoje_empresa()
+        self.today_s=self.today.isoformat()
+        self.tomorrow=(self.today+timedelta(days=1)).isoformat()
+        self.yesterday=(self.today-timedelta(days=1)).isoformat()
+        c.execute("UPDATE empresas SET modulos_ativos=?",(json.dumps(dict.fromkeys(
+            ("assistente_whatsapp","orcamentos","clientes","financeiro","ordens_servico",
+             "fornecedores","produtos","servicos","funcionarios","gerador_orcamentos"),True)),))
+        for eid,name in ((1,"TECNICO ALFA"),(2,"TECNICO PRIVADO")):
+            c.execute("INSERT INTO funcionarios(empresa_id,nome,status,cargo,custo_dia,custo_hora) VALUES(?,?,'ativo','Eletricista','120,00','15,00')",(eid,name))
+        c.commit()
+        return self
+
+    def draft(self):
+        row=self.conn.execute("SELECT dados FROM wa_agentes WHERE telefone=?",(TEL,)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def count_table(self,t):
+        return self.conn.execute(f"SELECT count(*) FROM {t} WHERE empresa_id=1").fetchone()[0]
+
+    def send_type(self,t,tipo):
+        ctx=w.Contexto(a,self.conn,TEL,self.key)
+        w.session.update(ctx.sess)
+        msg,_=ctx.executar(t,tipo,"100","000")
+        self.conn.commit()
+        return msg
+
+    def finance(self, tipo="pagar"):
+        self.send("Nova conta a "+tipo)
+        self.send("Valor 1200,45; vencimento amanhã")
+        self.send("Descrição: Material; pessoa: Fornecedor Alfa")
+        self.send("categoria: Material; atividade: SEM ATIVIDADE; forma: boleto; documento: SEM DOCUMENTO")
+        return self.draft()
+
+    def finance_rows(self):
+        rows=[(1,"pagar","MATERIAL ALFA","ALFA",self.today_s,"100,10","aberto",""),
+              (1,"pagar","ENERGIA BETA","BETA",self.yesterday,"50,20","aberto",""),
+              (1,"pagar","QUITADO GAMA","GAMA",self.yesterday,"20,30","pago",self.today_s),
+              (1,"pagar","CANCELADO GAMA","GAMA",self.today_s,"900,00","cancelado",""),
+              (1,"receber","RECEITA ALFA","ALFA",self.tomorrow,"500,50","aberto",""),
+              (1,"receber","RECEITA BETA","BETA",self.today_s,"50,10","pago",self.today_s),
+              (2,"pagar","SEGREDO FINANCEIRO","PRIVADO",self.today_s,"9999,99","aberto",""),
+              (2,"receber","SEGREDO RECEBER","PRIVADO",self.today_s,"8888,88","aberto","")]
+        self.conn.executemany("""INSERT INTO financeiro_titulos(empresa_id,tipo,descricao,pessoa,data_vencimento,valor,status,data_pagamento)
+            VALUES(?,?,?,?,?,?,?,?)""",rows)
+        self.conn.commit()
+
+    def os_rows(self):
+        self.conn.executemany("""INSERT INTO ordens_servico(empresa_id,numero,cliente,status,data_abertura,data_previsao,tecnico,relato_cliente)
+            VALUES(?,?,?,?,?,?,?,?)""",[
+            (1,"OS-2026-0101","CLIENTE ALFA","aberta",self.today_s,self.tomorrow,"TECNICO ALFA","Inspeção"),
+            (1,"OS-2026-0102","CLIENTE BETA","finalizada",self.yesterday,self.today_s,"TECNICO ALFA","Instalação"),
+            (2,"OS-2026-0900","CLIENTE PRIVADO","aberta",self.today_s,self.tomorrow,"TECNICO PRIVADO","OS PRIVADA")])
+        self.conn.commit()
+
+    def os_draft(self):
+        for t in ("Nova OS","previsão amanhã; atividade: Inspeção visual; local: Galpão",
+                  "cliente CLIENTE ALFA","técnico TECNICO ALFA"):
+            self.send(t)
+        return self.draft()
+
+    def generator(self):
+        self.send("Gerador")
+        self.send("cliente CLIENTE ALFA; serviço: limpeza; prazo 5 dias; validade 10 dias; pagamento pix; escopo: Limpeza de painel")
+        self.send("inclua atividade: Limpeza")
+        self.send("adicione custo: Insumo; valor: 100")
+        self.send("preço 300")
+        return self.draft()
+
+
+class Financeiro(unittest.TestCase):
+    def test_confirm_once(self):
+        with ModFixture() as f:
+            before=f.finance()
+            self.assertEqual(before["d"]["valor"],"1200,45")
+            self.assertEqual(before["d"]["data"],f.tomorrow)
+            self.assertTrue(before["assinatura"])
+            self.assertEqual(f.count_table("financeiro_titulos"),0)
+            self.assertIn("registrado",f.send("CONFIRMAR LANÇAMENTO"))
+            self.assertEqual(f.count_table("financeiro_titulos"),1)
+            f.send("CONFIRMAR LANÇAMENTO")
+            self.assertEqual(f.count_table("financeiro_titulos"),1)
+            r=f.conn.execute("SELECT * FROM financeiro_titulos WHERE empresa_id=1").fetchone()
+            self.assertEqual((r["tipo"],r["status"],r["valor"],r["data_pagamento"]),("pagar","aberto","1.200,45",""))
+
+    def test_duplicate(self):
+        with ModFixture() as f:
+            f.finance();f.send("CONFIRMAR LANÇAMENTO")
+            f.finance()
+            self.assertFalse(f.draft()["assinatura"])
+            f.send("CONFIRMAR LANÇAMENTO")
+            self.assertEqual(f.count_table("financeiro_titulos"),1)
+
+    def test_edit_undo(self):
+        with ModFixture() as f:
+            orig=f.finance()["d"]
+            f.send("Altere o valor para 1500,30 e vencimento para hoje")
+            atual=f.draft()["d"]
+            self.assertEqual((atual["valor"],atual["data"]),("1500,30",f.today_s))
+            self.assertEqual(atual["pessoa"],orig["pessoa"])
+            f.send("Desfaça a última alteração")
+            self.assertEqual(f.draft()["d"],orig)
+
+    def test_baixa_once(self):
+        with ModFixture() as f:
+            f.finance_rows()
+            self.assertIn("CONFIRMAR BAIXA",f.send("baixar título 1"))
+            self.assertEqual(f.conn.execute("SELECT status FROM financeiro_titulos WHERE id=1").fetchone()[0],"aberto")
+            f.send("CONFIRMAR BAIXA")
+            self.assertEqual(f.conn.execute("SELECT status FROM financeiro_titulos WHERE id=1").fetchone()[0],"pago")
+            f.send("CONFIRMAR BAIXA")
+            self.assertEqual(f.conn.execute("SELECT count(*) FROM financeiro_titulo_historico WHERE titulo_id=1 AND empresa_id=1").fetchone()[0],1)
+
+    def test_baixa_other_company(self):
+        with ModFixture() as f:
+            f.finance_rows()
+            self.assertIn("indisponível",f.send("baixar título 7"))
+            self.assertFalse(f.draft()["assinatura"])
+            f.send("CONFIRMAR BAIXA")
+            self.assertEqual(f.conn.execute("SELECT status FROM financeiro_titulos WHERE id=7").fetchone()[0],"aberto")
+
+    def test_paid_future(self):
+        with ModFixture() as f:
+            f.send("Nova despesa")
+            f.send("Descrição: Compra; valor: 50; pessoa: SEM PESSOA; categoria: Material; atividade: SEM ATIVIDADE; data: amanhã; forma: pix; documento: SEM DOCUMENTO")
+            self.assertFalse(f.draft()["assinatura"])
+            f.send("CONFIRMAR LANÇAMENTO")
+            self.assertEqual(f.count_table("financeiro_titulos"),0)
+
+    def test_receber(self):
+        with ModFixture() as f:
+            self.assertTrue(f.finance("receber")["assinatura"])
+            f.send("CONFIRMAR LANÇAMENTO")
+            self.assertEqual(f.conn.execute("SELECT tipo FROM financeiro_titulos").fetchone()[0],"receber")
+
+    def test_revoke_permission(self):
+        with ModFixture() as f:
+            f.finance()
+            f.conn.execute("UPDATE empresas SET modulos_ativos=?",(json.dumps({"assistente_whatsapp":True,"clientes":True,"orcamentos":True,"financeiro":False}),))
+            f.conn.commit()
+            with self.assertRaises(PermissionError):
+                f.send("CONFIRMAR LANÇAMENTO")
+            self.assertEqual(f.count_table("financeiro_titulos"),0)
+
+
+class OS(unittest.TestCase):
+    def test_draft_confirm(self):
+        with ModFixture() as f:
+            d=f.os_draft()
+            self.assertEqual(d["d"]["data_previsao"],f.tomorrow)
+            self.assertTrue(d["assinatura"])
+            self.assertEqual(f.count_table("ordens_servico"),0)
+            self.assertIn("criada",f.send("CONFIRMAR OS"))
+            self.assertEqual(f.count_table("ordens_servico"),1)
+            f.send("CONFIRMAR OS")
+            self.assertEqual(f.count_table("ordens_servico"),1)
+
+    def test_edit_undo(self):
+        with ModFixture() as f:
+            d=f.os_draft()["d"]
+            f.send("Substitua a inspeção visual pelo teste funcional")
+            self.assertIn("teste funcional",f.draft()["d"]["relato_cliente"])
+            self.assertEqual(f.draft()["d"]["local_servico"],d["local_servico"])
+            f.send("Desfaça a última alteração")
+            self.assertEqual(f.draft()["d"],d)
+
+    def test_technician(self):
+        with ModFixture() as f:
+            f.os_draft()
+            f.send("técnico TECNICO PRIVADO")
+            self.assertFalse(f.draft()["assinatura"])
+            f.send("CONFIRMAR OS")
+            self.assertEqual(f.count_table("ordens_servico"),0)
+
+    def test_pdf_isolation(self):
+        with ModFixture() as f:
+            f.os_rows()
+            self.assertEqual(f.send("PDF OS 1"),"__WA_OS_PDF__:1")
+            self.assertIn("não encontrada",f.send("PDF OS 3"))
+
+    def test_execution(self):
+        with ModFixture() as f:
+            f.os_rows()
+            self.assertIn("CONFIRMAR ALTERAÇÃO",f.send("EXECUÇÃO OS 1 Inspeção efetuada"))
+            f.send("CONFIRMAR ALTERAÇÃO")
+            self.assertIn("Inspeção efetuada",f.conn.execute("SELECT servico_executado FROM ordens_servico WHERE id=1").fetchone()[0])
+            f.send("CONFIRMAR ALTERAÇÃO")
+            self.assertEqual(f.conn.execute("SELECT servico_executado FROM ordens_servico WHERE id=1").fetchone()[0].count("Inspeção efetuada"),1)
+
+    def test_conversion_unapproved(self):
+        with ModFixture() as f:
+            f.start(True);f.send("APROVAR RASCUNHO")
+            f.conn.execute("UPDATE orcamentos SET status='aberto',numero='ORC-2026-0110'")
+            f.conn.commit()
+            self.assertIn("aprovado",f.send("Converter orçamento ORC-2026-0110 em OS"))
+            self.assertEqual(f.count_table("ordens_servico"),0)
+
+    def test_conversion_once(self):
+        with ModFixture() as f:
+            f.start(True);f.send("APROVAR RASCUNHO")
+            f.conn.execute("UPDATE orcamentos SET status='finalizado',numero='ORC-2026-0110'")
+            f.conn.commit()
+            resp=f.send("Converter orçamento ORC-2026-0110 em OS")
+            self.assertIn("Confirmar conversão",resp)
+            self.assertIn("disponível",f.send("CONFIRMAR OS"))
+            self.assertEqual(f.count_table("ordens_servico"),1)
+            f.send("Converter orçamento ORC-2026-0110 em OS")
+            self.assertEqual(f.count_table("ordens_servico"),1)
+
+
+class Cadastros(unittest.TestCase):
+    def test_new_client(self):
+        with ModFixture() as f:
+            f.send("Cadastrar cliente")
+            f.send("telefone 71900000000; cidade Salvador; nome Cliente Novo")
+            self.assertTrue(f.draft()["assinatura"])
+            f.send("Altere a cidade para Camaçari")
+            self.assertEqual(f.draft()["d"]["cidade"],"Camaçari")
+            f.send("CONFIRMAR CADASTRO")
+            r=f.conn.execute("SELECT * FROM clientes WHERE nome='Cliente Novo' AND empresa_id=1").fetchone()
+            self.assertIsNotNone(r)
+            self.assertEqual(r["cidade"],"Camaçari")
+            f.send("CONFIRMAR CADASTRO")
+            self.assertEqual(f.count_table("clientes"),2)
+
+    def test_duplicate(self):
+        with ModFixture() as f:
+            f.send("Cadastrar cliente")
+            self.assertIn("Já existe",f.send("nome CLIENTE ALFA"))
+            f.send("CONFIRMAR CADASTRO")
+            self.assertEqual(f.count_table("clientes"),1)
+
+    def test_privacy(self):
+        with ModFixture() as f:
+            f.conn.execute("UPDATE funcionarios SET cpf='11122233344',salario_base='9999,00'")
+            f.conn.commit()
+            resp=f.send("Liste funcionários cadastrados")
+            self.assertIn("TECNICO ALFA",resp)
+            self.assertNotIn("11122233344",resp)
+            self.assertNotIn("9999,00",resp)
+            self.assertNotIn("TECNICO PRIVADO",resp)
+
+
+class Gerador(unittest.TestCase):
+    def test_official_quote(self):
+        with ModFixture() as f:
+            d=f.generator()
+            self.assertTrue(d["assinatura"])
+            self.assertEqual(f.count(),0)
+            self.assertTrue(f.send("GERAR ORÇAMENTO").startswith("__WA_ORCAMENTO_CRIADO__:"))
+            self.assertEqual(f.count(),1)
+            f.send("GERAR ORÇAMENTO")
+            self.assertEqual(f.count(),1)
+            self.assertEqual(f.conn.execute("SELECT valor_total FROM orcamentos").fetchone()[0],"300,00")
+
+    def test_cost_and_undo(self):
+        with ModFixture() as f:
+            orig=f.generator()["d"]
+            f.send("Inclua material: Cabo; unidade: m; quantidade: 10; valor unitário: 3,50")
+            d=f.draft()["d"]
+            self.assertEqual(d["atividades"][0]["material"][0]["valor_unitario"],3.5)
+            f.send("Altere material: Cabo; quantidade: 12")
+            self.assertEqual(f.draft()["d"]["atividades"][0]["material"][0]["quantidade"],12)
+            f.send("Remova material: Cabo")
+            self.assertEqual(f.draft()["d"]["atividades"][0]["material"],[])
+            self.assertEqual(f.draft()["d"]["atividades"][0]["custo"],orig["atividades"][0]["custo"])
+            f.send("Desfazer")
+            self.assertEqual(f.draft()["d"]["atividades"][0]["material"][0]["quantidade"],12)
+
+    def test_ambiguous_activity(self):
+        with ModFixture() as f:
+            f.generator();f.send("Inclua atividade: Instalação")
+            before=f.draft()
+            self.assertIn("ambígua",f.send("Inclua custo: Transporte; valor: 50"))
+            self.assertEqual(f.draft(),before)
+            f.send("Inclua custo: Transporte; valor: 50; atividade: Instalação")
+            self.assertEqual(len(f.draft()["d"]["atividades"][1]["custo"]),1)
+
+    def test_no_invented_cost(self):
+        with ModFixture() as f:
+            f.generator()
+            f.send("Inclua material: Desconhecido; unidade: m; quantidade: 1")
+            self.assertFalse(f.draft()["assinatura"])
+            f.send("GERAR ORÇAMENTO")
+            self.assertEqual(f.count(),0)
+
+
+# Language variants each validate actual scoped persisted data, not a canned response.
+FINANCE_QUERIES=[
+ ("Liste contas a pagar","150,30"),("Quanto tenho a pagar?","150,30"),("Total a pagar","150,30"),
+ ("Mostre contas a pagar hoje","100,10"),("Contas a pagar vencidas","50,20"),
+ ("Quais contas a pagar em atraso?","50,20"),("Qual o total das contas a receber?","500,50"),
+ ("Contas a receber amanhã","500,50"),("Liste contas a receber","500,50"),
+ ("Mostre despesas pagas hoje","20,30"),("Liste títulos cancelados","900,00"),
+ ("Saldo de contas a pagar e a receber","350,20"),("Total a pagar da ALFA","100,10"),
+ ("Liste contas a pagar do BETA","50,20"),("Qual o valor do título 1?","100,10"),
+ ("Consultar título 7","não localizado"),("Liste contas a receber do PRIVADO","0,00"),
+ ("Quanto temos a pagar neste mês?","150,30"),("Total de recebimentos recebidos hoje","50,10"),
+ ("Mostre contas a pagar da semana","150,30")]
+OS_QUERIES=[
+ ("Listar OS","2 registro(s)"),("Mostre as ordens de serviço","2 registro(s)"),
+ ("Quantas OS abertas?","1 registro(s)"),("Liste OS finalizadas","OS-2026-0102"),
+ ("Mostrar OS da CLIENTE ALFA","OS-2026-0101"),("Qual a OS 1?","Inspeção"),
+ ("Consultar OS-2026-0102","Instalação"),("Mostre OS amanhã","OS-2026-0101"),
+ ("Liste OS de CLIENTE PRIVADO","Nenhuma OS"),("Consulte OS 3","Nenhuma OS"),
+ ("Quantas ordens de serviço abertas?","1 registro(s)"),("Ver OS da CLIENTE BETA","OS-2026-0102")]
+CAD_QUERIES=[
+ ("Liste clientes","CLIENTE ALFA"),("Quantos clientes cadastrados?","1 registro(s)"),
+ ("Mostrar clientes ativos","CLIENTE ALFA"),("Consulte cliente CLIENTE PRIVADO","Nenhum cadastro"),
+ ("Liste funcionários","TECNICO ALFA"),("Quantos funcionários ativos?","1 registro(s)"),
+ ("Lista de produtos cadastrados","Nenhum cadastro"),("Mostrar fornecedores","Nenhum cadastro"),
+ ("Consultar serviços","Nenhum cadastro"),("Mostre cliente CLIENTE ALFA","CLIENTE ALFA")]
+
+
+def query_case(group,msg,expected):
+    def test(self):
+        with ModFixture() as f:
+            if group=="finance":
+                f.finance_rows()
+            elif group=="os":
+                f.os_rows()
+            before=f.draft()
+            resp=f.send(msg)
+            self.assertIn(expected,resp)
+            self.assertNotIn("PRIVADO",resp)
+            self.assertNotIn("SEGREDO",resp)
+            self.assertEqual(before,f.draft())
+    return test
+
+
+for group,klass,tests in (("finance",Financeiro,FINANCE_QUERIES),("os",OS,OS_QUERIES),("cad",Cadastros,CAD_QUERIES)):
+    for i,(msg,expected) in enumerate(tests,1):
+        setattr(klass,f"test_query_{i:02}",query_case(group,msg,expected))
+
+
+def preserve_case(module, mensagem):
+    def test(self):
+        with ModFixture() as f:
+            f.finance_rows()
+            f.os_rows()
+            if module=="finance":
+                f.finance()
+            elif module=="os":
+                f.os_draft()
+            elif module=="gerador":
+                f.generator()
+            else:
+                f.send("Cadastrar cliente");f.send("nome: Cliente Rascunho")
+            before=copy.deepcopy(f.draft()["d"])
+            counts=[f.count_table(t) for t in ("financeiro_titulos","ordens_servico","clientes","orcamentos")]
+            f.send(mensagem)
+            self.assertEqual(before,f.draft()["d"])
+            self.assertEqual(counts,[f.count_table(t) for t in ("financeiro_titulos","ordens_servico","clientes","orcamentos")])
+    return test
+
+
+for module,klass in (("finance",Financeiro),("os",OS),("gerador",Gerador),("cad",Cadastros)):
+    for i,msg in enumerate(("Bom dia","Boa noite!","Oi","Não altere o valor","Se eu mudar o valor, muda o prazo?",
+                            "Sim","Confirmado","Pode continuar","Liste contas a pagar","Listar OS","Liste clientes"),1):
+        setattr(klass,f"test_preserve_{i:02}",preserve_case(module,msg))
+
+
+del klass
+
+class SegurançaEContexto(unittest.TestCase):
+    def test_menu_resume(self):
+        for module in ("finance","os","cadastro","gerador"):
+            with self.subTest(module=module), ModFixture() as f:
+                if module=="finance":
+                    f.finance()
+                elif module=="os":
+                    f.os_draft()
+                elif module=="cadastro":
+                    f.send("Cadastrar cliente"); f.send("nome Cliente Novo")
+                else:
+                    f.generator()
+                orig=copy.deepcopy(f.draft())
+                f.send("MENU")
+                self.assertEqual(f.draft()["fluxo_suspenso"],orig)
+                f.send("Listar OS")
+                self.assertEqual(f.draft()["fluxo_suspenso"],orig)
+                f.send("CONTINUAR")
+                self.assertEqual(f.draft(),orig)
+                f.send("CANCELAR")
+                self.assertFalse(f.draft())
+
+    def test_no_new_intent_overwrite(self):
+        with ModFixture() as f:
+            before=f.finance()
+            resp=f.send("Nova OS")
+            self.assertIn("rascunho",resp)
+            self.assertEqual(f.draft(),before)
+
+    def test_audio_read_and_edit(self):
+        with ModFixture() as f:
+            f.finance_rows()
+            before=f.finance()
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(a,"_wa_audio_transcrever",return_value="Mostre contas a pagar hoje"), patch.object(w,"extrair",side_effect=AssertionError("external AI")):
+                self.assertIn("100,10",f.send_type("","audio"))
+            self.assertEqual(before,f.draft())
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(a,"_wa_audio_transcrever",return_value="Altere valor para 333,33"), patch.object(w,"extrair",side_effect=AssertionError("external AI")):
+                f.send_type("","audio")
+            self.assertEqual(f.draft()["d"]["valor"],"333,33")
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(a,"_wa_audio_transcrever",return_value="CONFIRMAR LANÇAMENTO"):
+                self.assertIn("texto",f.send_type("","audio"))
+            self.assertEqual(f.count_table("financeiro_titulos"),6)
+
+    def test_outbox_os_permission_and_scope(self):
+        with ModFixture() as f:
+            f.os_rows()
+            def job(oid,recipient=TEL):
+                return dict(identity=json.dumps(f.key),origin=TEL,recipient=recipient,kind="os_pdf",payload=json.dumps({"id":oid}))
+            self.assertTrue(a._wa_outbox_autorizado(job(1)))
+            self.assertFalse(a._wa_outbox_autorizado(job(3)))
+            self.assertFalse(a._wa_outbox_autorizado(job(1,"5511888888888")))
+            f.conn.execute("UPDATE empresas SET modulos_ativos=?",(json.dumps({"ordens_servico":False}),))
+            f.conn.commit()
+            self.assertFalse(a._wa_outbox_autorizado(job(1)))
+
+    def test_outbox_gerador_permission(self):
+        with ModFixture() as f:
+            job=dict(identity=json.dumps(f.key),origin=TEL,recipient=TEL,kind="gerador_image",payload="{}")
+            self.assertTrue(a._wa_outbox_autorizado(job))
+            f.conn.execute("UPDATE empresas SET modulos_ativos=?",(json.dumps({"gerador_orcamentos":False}),))
+            f.conn.commit()
+            self.assertFalse(a._wa_outbox_autorizado(job))
+
+    def test_payment_after_query(self):
+        with ModFixture() as f:
+            f.finance_rows()
+            self.assertIn("CONFIRMAR BAIXA",f.send("Dê baixa no título 1"))
+            before=f.draft()
+            f.send("Liste contas a receber")
+            self.assertEqual(f.draft(),before)
+            f.send("CONFIRMAR BAIXA")
+            self.assertEqual(f.conn.execute("SELECT status FROM financeiro_titulos WHERE id=1").fetchone()[0],"pago")
+
+    def test_status_action_by_code(self):
+        with ModFixture() as f:
+            f.os_rows()
+            self.assertIn("CONFIRMAR ALTERAÇÃO",f.send("Inicie a OS OS-2026-0101"))
+            f.send("CONFIRMAR ALTERAÇÃO")
+            self.assertEqual(f.conn.execute("SELECT status FROM ordens_servico WHERE id=1").fetchone()[0],"andamento")
+
+    def test_request_natural(self):
+        with ModFixture() as f:
+            f.send("Quero cadastrar cliente Cliente Natural")
+            self.assertEqual(f.draft()["d"]["nome"],"Cliente Natural")
+            f.send("CANCELAR")
+            f.send("Abra uma OS para CLIENTE ALFA")
+            self.assertEqual(f.draft()["d"]["cliente"],"CLIENTE ALFA")
+            f.send("CANCELAR")
+            f.send("Quero lançar uma conta a receber")
+            self.assertEqual(f.draft()["d"]["tipo"],"receber")
+
+    def test_catalogue_all_types(self):
+        for tipo,campos,tabela,nome in (
+            ("fornecedor","nome: Fornecedor TESTE; categoria: Material","fornecedores","Fornecedor TESTE"),
+            ("funcionário","nome: Funcionário TESTE; cargo: Eletricista","funcionarios","Funcionário TESTE"),
+            ("produto","nome: Produto TESTE; unidade: un; preço venda: 20,50; código: GT1","produtos","Produto TESTE"),
+            ("serviço","nome: Serviço TESTE; unidade: un; valor venda: 80,00; código: GT2","servicos","Serviço TESTE")):
+            with self.subTest(tipo=tipo),ModFixture() as f:
+                f.send("Cadastrar "+tipo)
+                resp=f.send(campos)
+                self.assertTrue(f.draft()["assinatura"],resp)
+                f.send("CONFIRMAR CADASTRO")
+                self.assertIsNotNone(f.conn.execute(f"SELECT id FROM {tabela} WHERE empresa_id=1 AND nome=?",(nome,)).fetchone())
+
+
+class MidiaFila(unittest.TestCase):
+    def test_pdf_dispatch_mock_and_retry_code(self):
+        with ModFixture() as f:
+            f.os_rows()
+            job=dict(identity=json.dumps(f.key),origin=TEL,recipient=TEL,kind="os_pdf",payload=json.dumps({"id":1}))
+            with patch.object(a,"_gerar_pdf_whatsapp_modulo",return_value=(b"%PDF-1.4 fake","OS.pdf")) as render, patch.object(a,"_upload_pdf_whatsapp",return_value=(True,"ok","MEDIA",{})), patch.object(a,"enviar_payload_whatsapp",return_value=(False,"rate",{"error":{"code":131056}})) as send:
+                result=a._wa_outbox_enviar(job)
+                self.assertEqual(result[2]["error"]["code"],131056)
+                render.assert_called_once()
+                self.assertEqual(send.call_args.kwargs["tipo"],"document")
+                self.assertEqual(send.call_args.args[0],TEL)
+            self.assertEqual(f.count_table("ordens_servico"),2)
+
+    def test_gerador_dispatch_mock(self):
+        with ModFixture() as f:
+            job=dict(identity=json.dumps(f.key),origin=TEL,recipient=TEL,kind="gerador_image",payload=json.dumps({"g":{}}))
+            with patch.object(w.painel,"imagem",return_value=b"PNG ficticio"), patch.object(a,"_upload_pdf_whatsapp",return_value=(True,"ok","MEDIA",{})), patch.object(a,"enviar_payload_whatsapp",return_value=(True,"ok",{"messages":[{"id":"MID"}]})) as send:
+                resp=a._wa_outbox_enviar(job)
+                self.assertTrue(resp[0])
+                self.assertEqual(send.call_args.kwargs["tipo"],"image")
+                self.assertEqual(send.call_args.args[0],TEL)
+            self.assertEqual(f.count(),0)
+
+    def test_revoke_before_upload(self):
+        with ModFixture() as f:
+            f.os_rows()
+            job=dict(identity=json.dumps(f.key),origin=TEL,recipient=TEL,kind="os_pdf",payload=json.dumps({"id":1}))
+            f.conn.execute("UPDATE empresas SET modulos_ativos=?",(json.dumps({"ordens_servico":False}),))
+            f.conn.commit()
+            with patch.object(a,"_upload_pdf_whatsapp",side_effect=AssertionError("unauthorized upload")):
+                self.assertFalse(a._wa_outbox_enviar(job)[0])
+
+
+if __name__=="__main__":
+    unittest.main()
