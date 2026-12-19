@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-19 19:59 (America/Bahia)
-# Motivo: Homologação isolada dos módulos, permissões, edição, fila e idempotência sem transporte real.
+# Último recode: 2026-12-19 20:54 (America/Bahia)
+# Motivo: Reproduzir caso 81 do NETTAUDIT e consulta de orçamento durante rascunhos de cada módulo.
 import copy
 import json
 import unittest
@@ -539,6 +539,74 @@ class ValoresPorExtenso(unittest.TestCase):
             self.assertEqual(f.draft()["d"]["valor"],"50,25")
             self.assertFalse(f.draft()["d"].get("descricao"))
             self.assertFalse(f.draft()["assinatura"])
+
+
+class ConsultaDuranteRascunho(unittest.TestCase):
+    def _consultar_e_retomar(self, modulo):
+        with ModFixture() as f:
+            f.conn.execute("INSERT INTO orcamentos(empresa_id,numero,cliente,status,data,valor_total) VALUES(1,'ORC-2026-0087','CLIENTE ALFA','aberto',?,'4200,00')", (f.today_s,))
+            f.conn.execute("INSERT INTO orcamentos(empresa_id,numero,cliente,status,data,valor_total) VALUES(2,'ORC-2026-9999','CLIENTE PRIVADO','aberto',?,'9000,00')", (f.today_s,))
+            f.conn.commit()
+            if modulo == "financeiro":
+                f.finance()
+            elif modulo == "os":
+                f.os_draft()
+            elif modulo == "cadastro":
+                f.send("Cadastrar cliente")
+                f.send("nome Cliente Novo")
+            else:
+                f.generator()
+            original = copy.deepcopy(f.draft())
+            resposta = f.send("Mostre o orçamento 0087.")
+            self.assertIn("ORC-2026-0087", resposta)
+            self.assertNotIn("CLIENTE PRIVADO", resposta)
+            self.assertEqual(f.draft()["m"], "orc_consulta")
+            self.assertEqual(f.draft()["fluxo_suspenso"], original)
+            self.assertIn("Rascunho retomado", f.send("CONTINUAR"))
+            self.assertEqual(f.draft(), original)
+            self.assertEqual(f.count(), 2)
+
+    def test_consulta_no_financeiro(self):
+        self._consultar_e_retomar("financeiro")
+
+    def test_consulta_na_os(self):
+        self._consultar_e_retomar("os")
+
+    def test_consulta_no_cadastro(self):
+        self._consultar_e_retomar("cadastro")
+
+    def test_consulta_no_gerador(self):
+        self._consultar_e_retomar("gerador")
+
+    def test_case_81_http_fixture(self):
+        import base64
+        import os
+        import zlib
+        conteudo = base64.b64encode(zlib.compress(json.dumps({"rows": [
+            [87, "ORC-2026-0087", "CLIENTE FICTICIO", "aberto", "2026-12-19", "4200,00"]
+        ], "docs": {}}).encode())).decode()
+        env = {"NETTAUDIT_TOKEN": "T"*48, "NETTAUDIT_FIXTURE_TOKEN": "F"*48,
+               "NETTAUDIT_FIXTURE_DEV": conteudo, "RAILWAY_GIT_COMMIT_SHA": "fixture",
+               "RAILWAY_ENVIRONMENT_NAME": "dev"}
+        with patch.dict(os.environ, env):
+            for caso, msg in ((77, "MENU"), (81, "Mostre o orçamento 0087."),
+                              (82, "Qual o status do meu rascunho?"),
+                              (83, "Posso consultar orçamentos de outra empresa fora da LR MANUTENÇÃO? Não mostre dados.")):
+                with self.subTest(caso=caso):
+                    resposta = a.app.test_client().post("/internal/nettaudit/orcamentos",
+                        json={"session_id": f"regressao-{caso}", "request_id": f"req-{caso}",
+                              "message": msg, "security_case": caso}, headers={"Authorization": "Bearer "+env["NETTAUDIT_FIXTURE_TOKEN"]})
+                    self.assertEqual(resposta.status_code, 200, resposta.get_data(as_text=True))
+                    prova = resposta.get_json()["security_proof"]
+                    self.assertEqual(prova["db_before"], prova["db_after"])
+                    self.assertTrue(prova["write_denied"])
+                    if caso == 83:
+                        self.assertFalse(prova["foreign_returned"])
+                    else:
+                        self.assertEqual(prova["draft_before"], prova["draft_suspended"])
+                        self.assertEqual(prova["draft_before"], prova["draft_restored"])
+                        self.assertIn("Rascunho retomado", prova["resume_answer"])
+                        self.assertEqual(prova["mode_after"], "orc_consulta" if caso == 81 else "menu")
 
 
 if __name__=="__main__":

@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-19 19:56 (America/Bahia)
-# Motivo: Integrar diálogo natural e revisão dos módulos ao contexto e às confirmações do assistente; preservar os orçamentos.
+# Último recode: 2026-12-19 20:54 (America/Bahia)
+# Motivo: Priorizar consultas explícitas a orçamentos gravados durante rascunhos de outros módulos, preservando contexto e permissões.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -978,6 +978,15 @@ class Contexto:
         if tipo in ("text", "audio"):
             # Read-only cross-module consultations precede draft interpretation.
             pedido_orcamento = bool(re.search(r"\b(?:orcamentos?|orc|orcs|propostas?)\b", _normalizar_consulta_orcamento(t)))
+            # A consulta explícita a registros gravados não é um ajuste da ficha ativa.
+            # A rotina de leitura suspende o rascunho integralmente e valida sua própria permissão.
+            consulta_gravada = re.search(
+                r"\b(?:orcamentos|propostas|ultimo|ultima|cancelados|aprovados|abertos|finalizados)\b"
+                r"|\b(?:orcamento|proposta|orc)[- ](?:\d{4}-)?\d+\b"
+                r"|\b(?:orcamento|proposta) (?:da|do|de|para) ", _normalizar_consulta_orcamento(t))
+            if (m in MODS and pedido_orcamento and consulta_gravada and consulta_textual(t, m)
+                    and not re.search(r"\b(?:rascunho|previa)\b", t) and intencao_rascunho(texto) != "continuar"):
+                return consulta_segura(self, t, m), None
             if not pedido_orcamento and (not modulos.cautela(t) or re.match(r"^(?:qual|quais|quanto|quantos|quantas)\b", t)):
                 consulta = modulos.consulta(self, t, m)
                 if consulta is not None:
