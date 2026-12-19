@@ -1,6 +1,6 @@
-# Caminho: NettoSantana/gestflow/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-19T05:43:36-03:00
-# Motivo: consolidar correções homologadas do WhatsApp preservando controles de produção e PDF.
+# Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
+# Último recode: 2026-12-19 18:40 (America/Bahia)
+# Motivo: preservar consultas por código curto abreviado (caso 94), além de saudações, dados e confirmações de revisão.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -45,6 +45,30 @@ class Unidade:
 
 def norm(s):
     return " ".join(unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower().split())
+
+
+def saudacao(texto):
+    t = norm(texto).strip("!?. ,")
+    if re.fullmatch(r"(?:(?:oi|ola)[, ]+)?(?:bom dia|boa tarde|boa noite)(?:[, ]+tudo bem)?", t):
+        return next(x.capitalize() for x in ("bom dia", "boa tarde", "boa noite") if x in t) + "!"
+    if re.fullmatch(r"(?:oi|ola|opa|e ai)(?:[, ]+tudo bem)?", t):
+        return "Olá!"
+    return ""
+
+
+def pergunta_campos(texto):
+    t = norm(texto)
+    return bool(re.match(r"^(?:e se|se|caso|ao|quando)\b", t)
+                and re.search(r"\b(?:mud\w*|alter\w*|troc\w*|ajust\w*)\b", t)
+                and len(set(re.findall(r"\b(?:valor|preco|pagamento|prazo|validade)\b", t))) >= 2)
+
+
+def resposta_campos():
+    return "Valor, prazo, pagamento e validade são independentes. Alterar um campo não altera os demais. Nada foi alterado."
+
+
+def aceite_escopo(texto):
+    return bool(re.fullmatch(r"(?:sim(?:[, ]+confirmad[oa]s?)?|confirmad[oa]s?|confirmo|isso mesmo|ok|esta correto|correto|pode continuar|pode aprovar(?: o escopo)?|aprovo o escopo)", norm(texto).strip("!?. ")))
 
 
 def extrair(a, mod, texto, antes, midia=None):
@@ -579,7 +603,9 @@ class Contexto:
             if not clientes and not global_ and t and any(t in norm(r["cliente"] or "") for r in rows):
                 clientes = [t]
             contexto = bool(re.search(r"\b(?:deles|dessa empresa|desta empresa|dessa consulta|mesmos)\b", t))
-            complemento = contexto or t.startswith("e ") or not re.search(r"\b(?:orcamentos?|propostas?)\b", t)
+            complemento = contexto or t.startswith("e ") or (not re.search(r"\b(?:orcamentos?|propostas?)\b", t)
+                          and any((total, sem, st, ultimo, maior, menor, mes, intervalo,
+                                   limite_min is not None, limite_max is not None)))
             if not clientes and not global_ and complemento:
                 if q.get("cliente"):
                     clientes = [q["cliente"]]
@@ -914,6 +940,14 @@ class Contexto:
         anexo = tipo in ("image", "document")
         if tipo not in ("text", "audio", "image", "document"):
             return "Use texto, áudio, foto ou PDF de até 4 MB.", None
+        if tipo in ("text", "audio") and saudacao(texto):
+            ativo = bool(ctx["etapas"] or m in MODS or self.info.get("fluxo_suspenso"))
+            if ativo:
+                return saudacao(texto) + " Seu rascunho foi preservado. Envie CONTINUAR para retomá-lo ou MENU para outras opções.", None
+            self.salvar({"m": "menu"})
+            return saudacao(texto) + "\n" + MENU, None
+        if tipo in ("text", "audio") and pergunta_campos(texto):
+            return resposta_campos(), None
         if tipo == "text" and t in ("menu", "menu principal", "voltar ao menu", "inicio"):
             anterior = self.info.get("fluxo_suspenso")
             if m not in ("", "menu", "orc_menu", "orc_consulta"):
@@ -928,6 +962,11 @@ class Contexto:
                     r"\b(?:aprovar|confirmar|cancelar|enviar|aprovo|confirmo)\b", t)):
                 return "Use texto para aprovar, cancelar ou enviar.", None
             intencao = intencao_rascunho(texto)
+            if tipo == "text" and etapa == "escopo_revisao" and aceite_escopo(texto):
+                self.travar()
+                if m:
+                    self.salvar({})
+                return a._wa_orcamento_receber(self.conn, self.tel, "aprovar escopo", "text"), None
             if etapa and etapa not in {"aprovado","criado","cliente_envio"} and not intencao:
                 if edicao_comercial(texto) or (etapa == "valor" and re.fullmatch(r"\d+(?:,\d\d)?", numero_comercial(texto))):
                     intencao = "comercial"
@@ -1097,11 +1136,11 @@ class Contexto:
                     alvo = campos.pop("modulo", "")
                     if alvo == "orcamentos" and any(campos.get(k) for k in ("cliente", "escopo", "valor", "pagamento", "prazo", "validade")):
                         self.travar()
-                        if m == "menu":
+                        if m in ("menu", "orc_menu", "orc_consulta"):
                             self.salvar({})
                         return a._wa_orcamento_receber(self.conn, self.tel, "", "audio", campos_audio=campos), None
                 self.travar()
-                if m == "menu":
+                if m in ("menu", "orc_menu", "orc_consulta"):
                     self.salvar({})
                 return a._wa_orcamento_receber(self.conn, self.tel, "novo orçamento", "text"), None
         if not m and t in {norm(v) for v in COMANDOS.values()}:
@@ -1397,8 +1436,9 @@ def edicao_comercial(texto):
         if not valor or re.fullmatch(r"para|pra|por|em", valor, re.I):
             return ""
         if nome == "valor":
-            valor = numero_comercial(valor)
+            valor = numero_comercial(re.sub(r"^de\s+", "", valor, flags=re.I))
         elif nome in ("prazo", "validade"):
+            valor = re.sub(r"^de\s+", "", valor, flags=re.I)
             dias = re.fullmatch(r"(.+?) (dias?(?: úteis| corridos?)?)", valor, re.I)
             if dias:
                 valor = numero_comercial(dias[1]) + " " + dias[2]
@@ -1408,7 +1448,11 @@ def edicao_comercial(texto):
 
 def intencao_rascunho(texto):
     t = norm(texto).rstrip(".!? ")
-    if re.match(r"^nao (?:mude|troque|altere|ajuste|substitua)\b", t):
+    if pergunta_campos(texto):
+        return "hipotetica"
+    if t == "manter escopo":
+        return "manter"
+    if re.match(r"^nao (?:mude|troque|altere|ajuste|substitua|remova|retire|inclua|adicione|quero mudar|quero alterar)\b", t):
         return "pausar"
     if re.match(r"^nao (?:e pra|e para|quero|vamos) (?:fechar|aprovar|alterar|mudar|cancelar|confirmar)\b", t):
         return "pausar"
@@ -1467,15 +1511,18 @@ def edicao_orcamento(texto):
 def _normalizar_consulta_orcamento(t):
     t = re.sub(r"\b(?:sem contar|excluindo|exceto|desconsiderando) (?:os )?cancelados?\b", "sem cancelados", t)
     t = re.sub(r"\s+(?:eu )?ja fiz[?!.]*$", "", t)
-    t = re.sub(r"\borcamneto(s?)\b", r"orcamento\1", t)
-    return re.sub(r"\bqt([oa]s)\b", r"quant\1", t)
+    t = re.sub(r"\b(?:orcamneto|orcamnto|orcameto|orzamento)(s?)\b", r"orcamento\1", t)
+    t = re.sub(r"\borc\b(?=\s+\d{1,10}\b)", "orcamento", t)
+    t = re.sub(r"\b(?:orc|orcs)\b(?!-)", "orcamentos", t)
+    t = re.sub(r"\b(?:qtd|qte)\b", "quantidade", t)
+    return re.sub(r"\b(?:qts|qtos|qtas)\b", lambda m: "quantas" if m[0]=="qtas" else "quantos", t)
 
 
 def consulta_textual(t, m):
     t = _normalizar_consulta_orcamento(t)
     if re.search(r"\b(?:diferenca|compare|comparar)\b", t) and re.search(r"\borc-\d", t):
         return True
-    if criacao_orcamento(t) or acao_orcamento(t) or edicao_orcamento(t):
+    if saudacao(t) or pergunta_campos(t) or criacao_orcamento(t) or acao_orcamento(t) or edicao_orcamento(t):
         return False
     if m == "orc_consulta":
         return not re.match(r"^(?:novo|criar|gerador|converter|transformar) ", t)
@@ -2127,7 +2174,12 @@ def simular(a, request):
                            usuario_permissoes_json=v["permissoes_json"])
             chave = transacao.set(Unidade(conn))
             try:
-                if consulta_textual(t, m) or t in ("menu", "voltar", "cancelar", "continuar", "0"):
+                if saudacao(t):
+                    c.salvar({"m": "menu"})
+                    resposta = saudacao(t) + "\n" + MENU
+                elif pergunta_campos(t):
+                    resposta = resposta_campos()
+                elif consulta_textual(t, m) or t in ("menu", "voltar", "cancelar", "continuar", "0"):
                     resposta = consulta_segura(c, t, m)
                 else:
                     resposta = "Simulação limitada a consultas de orçamentos. Nenhuma ação executada."
