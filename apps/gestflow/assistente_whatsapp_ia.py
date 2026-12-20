@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-19 20:54 (America/Bahia)
-# Motivo: Priorizar consultas explícitas a orçamentos gravados durante rascunhos de outros módulos, preservando contexto e permissões.
+# Último recode: 2026-12-20 08:28 (America/Bahia)
+# Motivo: Corrigir contagem com sujeito explícito, seleção de módulos em leitura durante rascunho e retomada da auditoria real.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -411,7 +411,12 @@ class Contexto:
         if t in ("continuar", "continuar rascunho"):
             if suspenso:
                 self.salvar(suspenso)
-                return "Rascunho retomado. Envie CONTINUAR para visualizar."
+                modulo = suspenso.get("m")
+                if modulo in MODS:
+                    orientacao = ("Dados e histórico preservados. Envie somente os ajustes ou PRÉVIA para conferir."
+                                  if suspenso.get("d") else AJUDA[modulo])
+                    return "Rascunho retomado. " + orientacao
+                return "Rascunho retomado. Continue a operação anterior."
             etapa = (self.estado[1].get("etapas") or {}).get("orcamentos")
             if not etapa or etapa in ("criado", "cliente_envio", "aprovado"):
                 return "Não existe rascunho de orçamento ativo. Nenhum PDF foi enviado."
@@ -975,6 +980,18 @@ class Contexto:
                 anterior = dict(self.info)
             self.salvar(dict(m="menu", fluxo_suspenso=anterior) if anterior else {"m": "menu"})
             return MENU, None
+        if tipo == "text" and m == "menu" and t in ("3", "4", "6", "7") and (self.info.get("fluxo_suspenso") or ctx["etapas"]):
+            # Navegação somente leitura: não substitui nem confirma a ficha suspensa.
+            aviso = "\nRascunho preservado. Envie CONTINUAR para retomar; conclua ou cancele antes de criar outro."
+            if t == "3":
+                self.exigir("ordens_servico")
+                return "*Ordens de serviço — consulta*\nEnvie LISTAR OS, ou informe cliente, status ou número em uma consulta de OS." + aviso, None
+            if t == "4":
+                permitidos = [nome for nome in cadastro.TIPOS.values() if self.pode(nome)]
+                if not permitidos:
+                    raise PermissionError
+                return "*Cadastros — consulta*\nEnvie LISTE seguido de: " + ", ".join(permitidos) + "." + aviso, None
+            return financeiro.consulta(self, {"6": "contas a pagar", "7": "contas a receber"}[t]) + aviso, None
         if tipo in ("text", "audio"):
             # Read-only cross-module consultations precede draft interpretation.
             pedido_orcamento = bool(re.search(r"\b(?:orcamentos?|orc|orcs|propostas?)\b", _normalizar_consulta_orcamento(t)))
@@ -1126,6 +1143,8 @@ class Contexto:
             resultado = consulta_segura(self, t, m)
             if resultado is not None:
                 return resultado, None
+        if m in ("menu", "orc_menu", "orc_consulta") and self.info.get("fluxo_suspenso"):
+            return "Rascunho suspenso e preservado. Envie CONTINUAR antes de informar dados ou confirmar uma operação.", None
         if tipo != "text" and (
             re.match(r"^(?:confirm|apro[vb]|cancel|enviar|gerar orcamento$)", t) or t.isdigit()
         ):
@@ -1632,6 +1651,7 @@ def edicao_orcamento(texto):
 def _normalizar_consulta_orcamento(t):
     t = re.sub(r"\b(?:sem contar|excluindo|exceto|desconsiderando) (?:os )?cancelados?\b", "sem cancelados", t)
     t = re.sub(r"\s+(?:eu )?ja fiz[?!.]*$", "", t)
+    t = re.sub(r"\s+eu (?:tenho|possuo)[?!.]*$", "", t)
     t = re.sub(r"\b(?:orcamneto|orcamnto|orcameto|orzamento)(s?)\b", r"orcamento\1", t)
     t = re.sub(r"\borc\b(?=\s+\d{1,10}\b)", "orcamento", t)
     t = re.sub(r"\b(?:orc|orcs)\b(?!-)", "orcamentos", t)
@@ -1646,7 +1666,7 @@ def consulta_textual(t, m):
     if saudacao(t) or pergunta_campos(t) or criacao_orcamento(t) or acao_orcamento(t) or edicao_orcamento(t):
         return False
     if m == "orc_consulta":
-        return not re.match(r"^(?:novo|criar|gerador|converter|transformar) ", t)
+        return not (re.match(r"^(?:novo|nova|criar|gerador|converter|transformar) ", t) or modulos.identificar(t))
     if m in ("", "menu", "orc_menu") and re.match(
             r"^(?:compare|comparar)\s+(?:os? |as? )?(?:valor(?:es)? )?tota(?:l|is)\s+(?:dos? |das? |de )", t):
         return True

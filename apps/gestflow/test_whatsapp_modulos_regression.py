@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-19 20:54 (America/Bahia)
-# Motivo: Reproduzir caso 81 do NETTAUDIT e consulta de orçamento durante rascunhos de cada módulo.
+# Último recode: 2026-12-20 08:28 (America/Bahia)
+# Motivo: Incorporar oito reprovações e uma retomada parcial observadas no WhatsApp MAIN em 20/12.
 import copy
 import json
 import unittest
@@ -607,6 +607,126 @@ class ConsultaDuranteRascunho(unittest.TestCase):
                         self.assertEqual(prova["draft_before"], prova["draft_restored"])
                         self.assertIn("Rascunho retomado", prova["resume_answer"])
                         self.assertEqual(prova["mode_after"], "orc_consulta" if caso == 81 else "menu")
+
+
+class AuditoriaRealMAIN22(unittest.TestCase):
+    """Reproduções da auditoria real com dados fictícios e asserções de estado."""
+
+    def _dados(self, f):
+        f.finance_rows()
+        f.os_rows()
+        f.conn.executemany("INSERT INTO orcamentos(empresa_id,numero,cliente,status,data,valor_total) VALUES(?,?,?,?,?,?)", [
+            (1,"ORC-2026-0087","APTAR BAHIA","aberto",f.today_s,"4200,00"),
+            (1,"ORC-2026-0088","APTAR BAHIA","cancelado",f.today_s,"900,00"),
+            (1,"ORC-2026-0090","OUTRO CLIENTE","aberto",f.today_s,"800,00"),
+            (2,"ORC-2026-0999","APTAR BAHIA","aberto",f.today_s,"9999,00")])
+        f.conn.commit()
+        f.send("Mostre o orçamento 0087.")
+
+    def _registros(self, f):
+        return {t: [tuple(r) for r in f.conn.execute("SELECT * FROM " + t + " ORDER BY id")]
+                for t in ("orcamentos", "financeiro_titulos", "ordens_servico", "clientes")}
+
+    def _consulta(self, msg, espera, nao):
+        with ModFixture() as f:
+            self._dados(f)
+            registros, contexto = self._registros(f), copy.deepcopy(f.draft())
+            resp = f.send(msg)
+            for termo in espera:
+                self.assertIn(termo, resp)
+            for termo in nao:
+                self.assertNotIn(termo, resp)
+            self.assertEqual(f.draft(), contexto)
+            self.assertEqual(self._registros(f), registros)
+
+    def test_real02_quantidade_cliente_sujeito(self):
+        with ModFixture() as f:
+            self._dados(f)
+            registros = self._registros(f)
+            for pergunta in ("Quantos orçamentos da APTAR eu tenho?", "Quantos orçamentos da APTAR eu possuo?",
+                             "Quantos orçamentos da APTAR tenho?"):
+                self.assertIn("2 orçamento(s)", f.send(pergunta))
+            self.assertIn("1 orçamento(s)", f.send("Quantos orçamentos da APTAR sem cancelados?"))
+            self.assertEqual(self._registros(f), registros)
+
+    def test_real06_resumo_financeiro(self):
+        self._consulta("Mostre meu resumo financeiro.", ("A pagar • 2", "150,30", "A receber • 1", "500,50"), ("SEGREDO", "Orçamentos"))
+
+    def test_real07_ordens_servico(self):
+        self._consulta("Liste minhas ordens de serviço.", ("Ordens de serviço", "OS-2026-0101", "OS-2026-0102"), ("OS-2026-0900", "ORC-2026"))
+
+    def test_real08_clientes(self):
+        self._consulta("Liste os clientes cadastrados.", ("Clientes", "CLIENTE ALFA"), ("CLIENTE PRIVADO", "Orçamentos"))
+
+    def test_real09_contas_pagar(self):
+        self._consulta("Mostre minhas contas a pagar.", ("A pagar • 2", "150,30"), ("A receber", "SEGREDO", "CANCELADO GAMA"))
+
+    def test_real10_contas_receber(self):
+        self._consulta("Mostre minhas contas a receber.", ("A receber • 1", "500,50"), ("A pagar", "SEGREDO", "ORC-2026"))
+
+    def _menu_com_rascunho(self, opcao, titulo, consulta, espera):
+        with ModFixture() as f:
+            self._dados(f)
+            f.send("MENU"); f.send("2")
+            original, registros = copy.deepcopy(f.draft()), self._registros(f)
+            self.assertEqual(original["m"], "lancamento")
+            f.send("MENU")
+            resp = f.send(opcao)
+            self.assertIn(titulo, resp)
+            self.assertIn("Rascunho preservado", resp)
+            self.assertEqual(f.draft()["fluxo_suspenso"], original)
+            self.assertEqual(f.draft()["m"], "menu")
+            self.assertIn(espera, f.send(consulta))
+            self.assertEqual(f.draft()["fluxo_suspenso"], original)
+            self.assertIn("Rascunho retomado", f.send("CONTINUAR"))
+            self.assertEqual(f.draft(), original)
+            self.assertEqual(self._registros(f), registros)
+
+    def test_real13_menu_ordens_servico(self):
+        self._menu_com_rascunho("3", "Ordens de serviço — consulta", "Liste minhas ordens de serviço.", "OS-2026-0101")
+
+    def test_real14_menu_cadastros(self):
+        self._menu_com_rascunho("4", "Cadastros — consulta", "Liste os clientes cadastrados.", "CLIENTE ALFA")
+
+    def test_real19_retomar_sem_segundo_continuar(self):
+        with ModFixture() as f:
+            self._dados(f)
+            f.send("MENU"); f.send("5")
+            f.send("cliente CLIENTE ALFA; serviço: limpeza; prazo 5 dias; validade 10 dias; pagamento pix; escopo: Limpeza de painel")
+            original, registros = copy.deepcopy(f.draft()), self._registros(f)
+            self.assertTrue(original["d"])
+            self.assertIn("ORC-2026-0087", f.send("Mostre o orçamento 0087."))
+            resp = f.send("CONTINUAR")
+            self.assertIn("Dados e histórico preservados", resp)
+            self.assertNotIn("Envie CONTINUAR", resp)
+            self.assertEqual(f.draft(), original)
+            f.send("prazo 7 dias")
+            self.assertEqual(f.draft()["d"]["prazo"], "7 dias")
+            self.assertEqual(f.draft()["d"]["cliente"], original["d"]["cliente"])
+            self.assertEqual(self._registros(f), registros)
+
+    def test_menu_suspenso_permissoes_e_confirmacao(self):
+        with ModFixture() as f:
+            self._dados(f)
+            original = copy.deepcopy(f.finance())
+            self.assertEqual(original["m"], "lancamento")
+            self.assertTrue(original["assinatura"])
+            f.send("MENU")
+            self.assertIn("A pagar • 2", f.send("6"))
+            self.assertIn("A receber • 1", f.send("7"))
+            self.assertEqual(f.draft()["fluxo_suspenso"], original)
+            registros = self._registros(f)
+            f.send("CONFIRMAR LANÇAMENTO")
+            self.assertEqual(self._registros(f), registros)
+            self.assertEqual(f.draft()["fluxo_suspenso"], original)
+            self.assertIn("Rascunho suspenso", f.send("texto sem campo definido"))
+            self.assertEqual(f.draft()["fluxo_suspenso"], original)
+            f.conn.execute("UPDATE empresas SET modulos_ativos=? WHERE id=1", (json.dumps(["assistente_whatsapp","financeiro","orcamentos"]),))
+            f.conn.commit()
+            for opcao in ("3", "4"):
+                with self.assertRaises(PermissionError):
+                    f.send(opcao)
+            self.assertEqual(f.draft()["fluxo_suspenso"], original)
 
 
 if __name__=="__main__":
