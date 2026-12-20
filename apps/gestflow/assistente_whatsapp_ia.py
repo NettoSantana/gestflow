@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-20 08:28 (America/Bahia)
-# Motivo: Corrigir contagem com sujeito explícito, seleção de módulos em leitura durante rascunho e retomada da auditoria real.
+# Último recode: 2026-12-20 10:26 (America/Bahia)
+# Motivo: Preservar as correções de todos os módulos e priorizar divergências documentais no orçamento selecionado (NETTAUDIT 05).
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -994,6 +994,8 @@ class Contexto:
             return financeiro.consulta(self, {"6": "contas a pagar", "7": "contas a receber"}[t]) + aviso, None
         if tipo in ("text", "audio"):
             # Read-only cross-module consultations precede draft interpretation.
+            if m == "orc_consulta" and pergunta_divergencia_documental(t):
+                return consulta_segura(self, t, m), None
             pedido_orcamento = bool(re.search(r"\b(?:orcamentos?|orc|orcs|propostas?)\b", _normalizar_consulta_orcamento(t)))
             # A consulta explícita a registros gravados não é um ajuste da ficha ativa.
             # A rotina de leitura suspende o rascunho integralmente e valida sua própria permissão.
@@ -1659,6 +1661,12 @@ def _normalizar_consulta_orcamento(t):
     return re.sub(r"\b(?:qts|qtos|qtas)\b", lambda m: "quantas" if m[0]=="qtas" else "quantos", t)
 
 
+def pergunta_divergencia_documental(t):
+    return bool(re.match(r"^(?:existe\w*|ha|tem|qual|quais|compare|comparar|verifique|verificar|mostre|confira)\b", t)
+                and re.search(r"\b(?:diverg\w*|conflit\w*)\b", t)
+                and re.search(r"\bcadastro\b", t) and re.search(r"\b(?:escopo|documento|orcamento)\b", t))
+
+
 def consulta_textual(t, m):
     t = _normalizar_consulta_orcamento(t)
     if re.search(r"\b(?:diferenca|compare|comparar)\b", t) and re.search(r"\borc-\d", t):
@@ -1666,6 +1674,8 @@ def consulta_textual(t, m):
     if saudacao(t) or pergunta_campos(t) or criacao_orcamento(t) or acao_orcamento(t) or edicao_orcamento(t):
         return False
     if m == "orc_consulta":
+        if pergunta_divergencia_documental(t):
+            return True
         return not (re.match(r"^(?:novo|nova|criar|gerador|converter|transformar) ", t) or modulos.identificar(t))
     if m in ("", "menu", "orc_menu") and re.match(
             r"^(?:compare|comparar)\s+(?:os? |as? )?(?:valor(?:es)? )?tota(?:l|is)\s+(?:dos? |das? |de )", t):

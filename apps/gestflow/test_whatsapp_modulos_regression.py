@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-20 08:28 (America/Bahia)
-# Motivo: Incorporar oito reprovações e uma retomada parcial observadas no WhatsApp MAIN em 20/12.
+# Último recode: 2026-12-20 10:25 (America/Bahia)
+# Motivo: Preservar as regressões anteriores e reproduzir a consulta documental 05 do NETTAUDIT DEV.
 import copy
 import json
 import unittest
@@ -727,6 +727,71 @@ class AuditoriaRealMAIN22(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     f.send(opcao)
             self.assertEqual(f.draft()["fluxo_suspenso"], original)
+
+
+class ConsultaDocumental(unittest.TestCase):
+    """Divergência documental não deve abrir um novo cadastro."""
+
+    DOC = "12. PRAZO DE EXECUÇÃO\nPrazo previsto de 45 dias.\n14. CONDIÇÕES DE PAGAMENTO\nEntrada de 40% e saldo em 45 dias."
+    PERGUNTA = "Existe divergência entre o cadastro e o escopo?"
+
+    def _conferir(self, resposta):
+        for trecho in ("ORC-2026-0087 — divergências", "Cadastro (pagamento): não preenchido",
+                       "Cadastro (prazo): A combinar", "Cadastro (validade): 15 dias",
+                       "lacuna, não uma contradição", "12. PRAZO DE EXECUÇÃO",
+                       "14. CONDIÇÕES DE PAGAMENTO"):
+            self.assertIn(trecho, resposta)
+
+    def test_caso05_http(self):
+        import base64
+        import os
+        import zlib
+        dados = {"rows": [[87, "ORC-2026-0087", "CLIENTE FICTICIO", "aberto", "2026-12-19", "4200,00"]],
+                 "docs": {"87": {"observacoes": self.DOC, "prazo_entrega": "A combinar", "validade": "15 dias"}}}
+        env = {"NETTAUDIT_TOKEN": "T"*48, "NETTAUDIT_FIXTURE_TOKEN": "F"*48,
+               "NETTAUDIT_FIXTURE_DEV": base64.b64encode(zlib.compress(json.dumps(dados).encode())).decode(),
+               "RAILWAY_GIT_COMMIT_SHA": "fixture", "RAILWAY_ENVIRONMENT_NAME": "dev"}
+        with patch.dict(os.environ, env):
+            estado = {}
+            for i, msg in enumerate(("Mostre o orçamento 0087.", "Qual a condição de pagamento?",
+                                     "Qual o prazo de entrega?", "Qual a validade?", self.PERGUNTA,
+                                     "Há conflito entre cadastro e documento?")):
+                resp = a.app.test_client().post("/internal/nettaudit/orcamentos",
+                    json={"session_id": "regressao-documental-05", "request_id": f"req-{i}", "message": msg,
+                          "context": estado}, headers={"Authorization": "Bearer "+env["NETTAUDIT_FIXTURE_TOKEN"]})
+                self.assertEqual(resp.status_code, 200)
+                obj = resp.get_json()
+                estado = obj["context"]
+                if i >= 4:
+                    self._conferir(obj["answer"])
+                    self.assertIn("14. CONDIÇÕES DE PAGAMENTO", obj["evidence"])
+
+    def _inserir(self, f):
+        f.conn.execute("INSERT INTO orcamentos(empresa_id,numero,cliente,status,data,valor_total,observacoes,prazo_entrega,validade) VALUES(1,'ORC-2026-0087','CLIENTE ALFA','aberto',?,'4200,00',?,'A combinar','15 dias')", (f.today_s,self.DOC))
+        f.conn.commit()
+
+    def test_caso05_preserva_rascunho(self):
+        with ModFixture() as f:
+            self._inserir(f)
+            original = copy.deepcopy(f.finance())
+            self.assertIn("ORC-2026-0087", f.send("Mostre o orçamento 0087."))
+            before = copy.deepcopy(f.draft())
+            self._conferir(f.send(self.PERGUNTA))
+            self.assertEqual(f.draft(), before)
+            self.assertIn("Rascunho retomado", f.send("CONTINUAR"))
+            self.assertEqual(f.draft(), original)
+            self.assertEqual(f.count_table("financeiro_titulos"), 0)
+            self.assertEqual(f.count(), 1)
+
+    def test_nova_intencao_cadastro(self):
+        with ModFixture() as f:
+            self._inserir(f)
+            f.send("Mostre o orçamento 0087.")
+            self.assertIn("CLIENTE ALFA", f.send("Liste os clientes cadastrados."))
+            f.send("Cadastrar cliente")
+            self.assertEqual(f.draft()["m"], "cadastro")
+            self.assertEqual(f.count_table("clientes"), 1)
+            self.assertEqual(f.count(), 1)
 
 
 if __name__=="__main__":
