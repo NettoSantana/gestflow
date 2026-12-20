@@ -1,7 +1,7 @@
 {#
 Caminho: C:\Users\vlula\OneDrive\Área de Trabalho\Projetos Backup\GESTFLOW\apps\gestflow\templates\orcamento_detalhe.html
-Último recode: 2026-12-11 10:40:32 (America/Bahia)
-Motivo: Padronizar as cores das ações desta tela pela função de cada controle.
+Último recode: 2026-12-18 20:14:00 (America/Bahia)
+Motivo: compartilhar o PDF A4 do orçamento ou baixá-lo pelo navegador.
 #}
 
 <!DOCTYPE html>
@@ -488,6 +488,9 @@ Motivo: Padronizar as cores das ações desta tela pela função de cada control
                                     <button type="button" class="gf-action-dialog-close" data-gf-action-dialog-close aria-label="Fechar">×</button>
                                 </div>
                                 <div class="gf-action-dialog-actions">
+                                    <button type="button" id="gf-share-pdf" data-url="/orcamentos/{{ orcamento.id }}/imprimir/a4?pdf=1" data-number="{{ orcamento.numero or orcamento.id }}">Compartilhar PDF</button>
+                                    <span id="gf-pdf-status" role="status"></span>
+                                    <a id="gf-pdf-download" style="display:none">Baixar PDF</a>
                                     <button type="button" data-gf-print-url="/orcamentos/{{ orcamento.id }}/imprimir/a4" aria-label="Abrir impressão A4 em nova aba">🖨 Imprimir A4</button>
                                     <button type="button" data-gf-print-url="/orcamentos/{{ orcamento.id }}/imprimir/cupom" aria-label="Abrir impressão Cupom em nova aba">🧾 Imprimir Cupom</button>
                                     <a href="/orcamentos/{{ orcamento.id }}/gerar/copia">↻ Gerar cópia</a>
@@ -684,5 +687,53 @@ Motivo: Padronizar as cores das ações desta tela pela função de cada control
 {% include 'partials/whatsapp_envio_modulo.html' %}
 </main>
 
+<script>
+(() => {
+    const button = document.getElementById("gf-share-pdf");
+    if (!button) return;
+    const status = document.getElementById("gf-pdf-status");
+    const download = document.getElementById("gf-pdf-download");
+    let file;
+    button.addEventListener("click", async () => {
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+            if (!file) {
+                status.textContent = "Preparando PDF…";
+                const response = await fetch(button.dataset.url, {cache: "no-store"});
+                if (response.status === 403) {
+                    status.textContent = "Sem permissão para exportar este orçamento.";
+                    return;
+                }
+                if (!response.ok || response.redirected ||
+                    !/^application\/pdf\b/i.test(response.headers.get("content-type") || "")) throw Error();
+                const blob = await response.blob();
+                if (await blob.slice(0, 5).text() !== "%PDF-") throw Error();
+                const name = "Orcamento-" + button.dataset.number.replace(/[^a-z0-9_-]/gi, "-") + ".pdf";
+                download.href = URL.createObjectURL(blob);
+                download.download = name;
+                download.style.display = "";
+                status.textContent = "PDF pronto para baixar.";
+                if (!navigator.share || !navigator.canShare || !window.File) return;
+                const candidate = new File([blob], name, {type: "application/pdf"});
+                if (!navigator.canShare({files: [candidate]})) return;
+                file = candidate;
+                if (navigator.userActivation && !navigator.userActivation.isActive) {
+                    status.textContent = "PDF pronto. Toque novamente em Compartilhar PDF.";
+                    return;
+                }
+            }
+            status.textContent = "";
+            await navigator.share({files: [file]});
+        } catch (error) {
+            if (error.name === "AbortError") status.textContent = "Compartilhamento cancelado.";
+            else if (download.download) status.textContent = "Toque novamente em Compartilhar PDF ou baixe o arquivo.";
+            else status.textContent = "Não foi possível gerar o PDF. Atualize a página e tente novamente.";
+        } finally {
+            button.disabled = false;
+        }
+    });
+})();
+</script>
 </body>
 </html>
