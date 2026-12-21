@@ -1,11 +1,12 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_modulos.py
-# Último recode: 2026-12-21T19:19:57-03:00
-# Motivo: remover atividade abreviada inequívoca e sincronizar o título após remoção seletiva.
+# Último recode: 2026-12-21T19:44:57-03:00
+# Motivo: Interpretação contextual, dados fora de ordem, edição seletiva e proteção dos campos.
 """Interpret only explicit, unambiguous operations. Unknown fields are not filled by guesses."""
 import copy
 import re
 import unicodedata
 from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 
 import assistente_cadastros as cadastro
 import assistente_financeiro as financeiro
@@ -85,12 +86,43 @@ def consulta(c, t, m):
     return None
 
 
+def contexto_consulta(t):
+    """Remember only the query domain, never a previous mutation or message."""
+    if re.search(r"\b(?:a pagar|a receber|titulos?|financeiro|recebimentos?|despesas?)\b",t):
+        pagar=bool(re.search(r"\b(?:a pagar|despesas?)\b",t))
+        receber=bool(re.search(r"\b(?:a receber|recebimentos?)\b",t))
+        return "contas a pagar" if pagar and not receber else "contas a receber" if receber and not pagar else "titulos financeiros"
+    if re.search(r"\bordens? de servico\b|\bos\b",t):
+        return "ordens de servico"
+    tipos=[k for k in ("clientes","fornecedores","funcionarios","produtos","servicos") if re.search(r"\b"+k+r"\b",t)]
+    return tipos[0] if len(tipos)==1 else ""
+
+
+def complementar(t, anterior):
+    if anterior not in ("contas a pagar","contas a receber","titulos financeiros","ordens de servico","clientes","fornecedores","funcionarios","produtos","servicos"):
+        return ""
+    filtro=re.fullmatch(r"(?:e|agora|e agora) (?:so |apenas |somente )?(?:as |os )?(vencid[oa]s?|atrasad[oa]s?|em atraso|em aberto|pag[oa]s?|liquidad[oa]s?|abert[oa]s?|finalizad[oa]s?|cancelad[oa]s?|em andamento|ativ[oa]s?|inativ[oa]s?|(?:de )?(?:hoje|amanha|ontem)|(?:do |neste |no )?mes(?: passado| atual| proximo)?|(?:da |nesta |na )?semana(?: passada| atual| proxima)?)",t)
+    if not filtro:
+        return ""
+    f=filtro[1]
+    if anterior in ("clientes","fornecedores","funcionarios","produtos","servicos") and not re.fullmatch(r"(?:in)?ativ[oa]s?",f):
+        return ""
+    if anterior=="ordens de servico" and re.fullmatch(r"(?:pag|liquidad|ativ|inativ|vencid)[oa]s?",f):
+        return ""
+    if anterior in ("contas a pagar","contas a receber","titulos financeiros") and re.fullmatch(r"(?:finalizad|ativ|inativ)[oa]s?",f):
+        return ""
+    return "liste "+anterior+" "+f
+
+
 TIPOS = {"cliente": "cliente", "fornecedor": "fornecedor", "funcionario": "funcionario",
          "produto": "produto", "servico": "servico"}
 ALIAS = {
     "os": {
         "cliente": "cliente", "tecnico": "tecnico", "responsavel tecnico": "tecnico",
         "previsao": "data_previsao", "data prevista": "data_previsao", "data": "data_previsao",
+        "data de realizacao": "data_previsao", "agendamento": "data_previsao", "quando": "data_previsao",
+        "data de entrega": "data_previsao", "escopo": "relato_cliente", "descricao do servico": "relato_cliente",
+        "relato do cliente": "relato_cliente", "local do servico": "local_servico", "observacao": "observacoes",
         "hora": "hora_entrada", "horario": "hora_entrada", "atividade": "relato_cliente",
         "relato": "relato_cliente", "servico": "relato_cliente", "equipamento": "equipamento",
         "local": "local_servico", "diagnostico": "diagnostico", "observacoes": "observacoes",
@@ -98,7 +130,8 @@ ALIAS = {
     "cadastro": {k.replace("_", " "): k for k in cadastro.MODELO if k != "tipo"},
     "gerador": {
         "cliente": "cliente", "tipo de servico": "tipo_servico", "servico": "tipo_servico",
-        "prazo": "prazo", "validade": "validade", "pagamento": "forma_pagamento",
+        "prazo": "prazo", "validade": "validade", "pagamento": "forma_pagamento", "pagto": "forma_pagamento",
+        "prazo de entrega": "prazo", "validade da proposta": "validade", "valor total": "preco",
         "forma de pagamento": "forma_pagamento", "escopo": "escopo", "preco": "preco",
         "valor global": "preco", "valor de venda": "preco", "lucro desejado": "lucro_desejado",
         **{k.replace("_", " "): k for k in gerador.PARAM},
@@ -107,7 +140,10 @@ ALIAS = {
     },
     "lancamento": {
         "tipo": "tipo", "situacao": "status", "status": "status", "descricao": "descricao",
-        "valor": "valor", "pessoa": "pessoa", "cliente": "pessoa", "fornecedor": "pessoa",
+        "valor": "valor", "valor global": "valor", "pessoa": "pessoa", "cliente": "pessoa", "fornecedor": "pessoa",
+        "valor total": "valor", "data de vencimento": "data", "vence": "data", "venc": "data",
+        "data do pagamento": "data", "forma pagto": "forma", "pagto": "forma", "obs": "observacoes",
+        "referencia": "documento", "historico": "descricao", "descr": "descricao",
         "categoria": "categoria", "atividade": "atividade", "vencimento": "data",
         "data": "data", "forma": "forma", "forma de pagamento": "forma",
         "pagamento": "forma", "documento": "documento", "observacoes": "observacoes",
@@ -116,8 +152,10 @@ ALIAS = {
 ALIAS["cadastro"].update({"e-mail": "email", "cnpj": "documento", "telefone": "telefone",
                          "celular": "telefone", "preco de custo": "preco_custo",
                          "preco de venda": "preco_venda", "valor de venda": "valor_venda",
-                         "salario": "salario_base"})
-EDIT = r"(?:(?:altere|mude|troque|corrija|corrigindo|ajuste|defina|coloque|atualize|edite)\s+)?(?:(?:apenas|somente|so)\s+)?(?:o |a |os |as )?"
+                         "salario": "salario_base", "razao social": "nome", "nome completo": "nome",
+                         "cpf/cnpj": "documento", "fone": "telefone", "tel": "telefone",
+                         "obs": "observacoes", "observacao": "observacoes", "funcao": "cargo", "cod": "codigo", "email": "email"})
+EDIT = r"(?:(?:altere|mude|troque|corrija|corrigindo|ajuste|defina|coloque|atualize|edite|substitua|informe|preencha)\s+)?(?:(?:apenas|somente|so)\s+)?(?:o |a |os |as )?"
 
 
 def introducao(s):
@@ -148,18 +186,103 @@ def moeda_textual(v):
     return numero_comercial(re.sub(r"^R\$\s*", "", str(v).strip(), flags=re.I))
 
 
+def moeda_validada(v, positivo=False):
+    valor = str(moeda_textual(v)).strip()
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?", valor):
+        valor=valor.replace(".","")
+    if not re.fullmatch(r"\d{1,12}(?:,\d{1,2})?", valor):
+        # Existing BRL parser also accepts a decimal point in explicit values.
+        if not re.fullmatch(r"\d{1,12}(?:\.\d{1,2})?", valor):
+            raise ValueError("valor")
+        valor = valor.replace(".", ",")
+    try:
+        numero = Decimal(valor.replace(",", "."))
+    except InvalidOperation:
+        raise ValueError("valor")
+    if numero < 0 or (positivo and numero <= 0):
+        raise ValueError("valor")
+    return valor
+
+
+def editar_texto(m, raw, d):
+    """Apply a single explicit change to an existing textual field; never guess a field."""
+    texto, t = texto_normal(raw)
+    op = re.fullmatch(r"(substitua|troque|remova|retire|exclua|inclua|adicione|acrescente|insira)\s+(?:(?:somente|apenas|so)\s+)?(?:a |o |uma |um )?(.+)", t.strip(" .!"))
+    if not op:
+        return None
+    padrao = {"os":"relato_cliente", "gerador":"escopo", "lancamento":"observacoes", "cadastro":"observacoes"}[m]
+    campos_texto = {"os":{"relato_cliente","diagnostico","observacoes"}, "gerador":{"escopo"},
+                    "lancamento":{"descricao","observacoes"}, "cadastro":{"observacoes"}}[m]
+    trecho = texto[op.start(2):].strip(" .!")
+    chave = padrao
+    # "no diagnóstico", "nas observações", etc. are explicit destinations.
+    destino = re.search(r"\s+(?:(?:no|na|nas|nos|em)\s+)(diagnostico|relato|escopo|descricao|observacoes|observacao)$", norm(trecho))
+    if destino:
+        chave = ALIAS[m].get(destino[1], "")
+        if chave not in campos_texto:
+            raise ValueError("campo")
+        trecho = trecho[:destino.start()].strip(" .!")
+    elif m in ("lancamento","cadastro"):
+        # Only an explicit textual destination is accepted in these modules.
+        raise ValueError("indique o campo")
+    if m=="cadastro" and chave not in cadastro.CAMPOS.get(d.get("tipo"), "").split():
+        raise ValueError("campo")
+    atual, sombra = texto_normal(str(d.get(chave) or ""))
+    if op[1] in ("inclua","adicione","acrescente","insira"):
+        if not trecho:
+            raise ValueError("texto")
+        if not re.search(r"(?<!\w)"+re.escape(norm(trecho))+r"(?!\w)", sombra):
+            d[chave] = (atual.rstrip(" .;") + "; " if atual else "") + trecho + "."
+        return d
+    partes = re.split(r"\s+(?:por|pelo|pela)\s+", trecho, maxsplit=1, flags=re.I) if op[1] in ("substitua","troque") else [trecho]
+    if op[1] in ("substitua","troque") and len(partes)!=2:
+        raise ValueError("texto")
+    alvo = norm(partes[0])
+    padrao_alvo = r"(?<!\w)"+re.escape(alvo).replace(r"\ de\ ",r"\ (?:de|do|da)\ ")+r"(?!\w)"
+    ocorrencias=list(re.finditer(padrao_alvo, sombra))
+    if len(ocorrencias)!=1:
+        raise ValueError("texto ambíguo")
+    pos=ocorrencias[0]
+    if len(partes)==2:
+        novo=re.sub(r"^(?:a|o)\s+", "", partes[1].strip(" ."),flags=re.I)
+        if not novo or (norm(novo)!=alvo and re.search(r"(?<!\w)"+re.escape(norm(novo))+r"(?!\w)", sombra)):
+            raise ValueError("texto duplicado")
+        d[chave]=atual[:pos.start()]+novo+atual[pos.end():]
+        return d
+    # A removable fragment has to be an entire clause or an explicit conjunction.
+    inicio=max(atual.rfind(x,0,pos.start()) for x in (".",";","\n"))+1
+    fim=min([atual.find(x,pos.end()) for x in (".",";","\n") if atual.find(x,pos.end())>=0] or [len(atual)])
+    antes=atual[inicio:pos.start()]
+    depois=atual[pos.end():fim]
+    if not antes.strip(" ,.-•") and not depois.strip(" ,.-"):
+        d[chave]=(atual[:inicio]+atual[min(fim+1,len(atual)):]).strip(" ;.")
+    elif not depois.strip(" ,.-") and (j:=re.search(r"(?:,\s*|\s+)(?:e|com)\s+(?:a |o )?$",antes,re.I)):
+        d[chave]=(atual[:inicio+j.start()]+atual[pos.end():]).strip()
+    elif not antes.strip(" ,.-•") and (j:=re.match(r"\s*(?:,\s*)?(?:e|com)\s+",depois,re.I)):
+        d[chave]=(atual[:pos.start()]+atual[pos.end()+j.end():]).strip()
+    else:
+        raise ValueError("texto ambíguo")
+    return d
+
+
 def campos(m, texto, antes, hoje):
     """Partial patch, retaining supplied original text, or None if ambiguous."""
     d = copy.deepcopy(antes)
     raw, t = texto_normal(introducao(texto))
+    # Spontaneous corrections retain the previous field values.
+    correcao = re.match(r"^(?:na verdade|quer dizer|ops|corrigindo|melhor dizendo|retificando)[, :]+", t)
+    if correcao:
+        raw, t = texto_normal(raw[correcao.end():])
     t = t.strip("!?. ")
     aliases = ALIAS[m]
+    prefixo_nome = False
     if m == "cadastro":
         tipo = re.search(r"^(?:(?:novo|nova|cadastrar|cadastre|cadastro(?: de)?) )?(cliente|fornecedor|funcionario|produto|servico)\b", t)
         if tipo:
             if d.get("tipo") and d["tipo"] != tipo[1]:
                 raise ValueError("tipo")
             d["tipo"] = tipo[1]
+            prefixo_nome = True
             raw = raw[tipo.end():].strip(" ,:;")
             raw, t = texto_normal(raw)
     if m == "lancamento":
@@ -174,12 +297,13 @@ def campos(m, texto, antes, hoje):
             if op[1] in ("paguei","gastei","recebi"):
                 dinheiro=re.match(r"^(?:r\$\s*)?([\d.,]+)\s+(?:reais?\s+)?(?:de |em |por |para )?(.+)$",t,re.S)
                 if dinheiro:
-                    d["valor"]=dinheiro[1]
-                    d["descricao"]=raw[dinheiro.start(2):].strip(" .")
-                    return d
-                sozinho=moeda_textual(raw)
+                    d["valor"]=moeda_validada(dinheiro[1], positivo=True)
+                    descricao = raw[dinheiro.start(2):].strip(" .")
+                    raw, t = texto_normal(descricao)
+                    prefixo_nome = True
+                sozinho=moeda_textual(raw) if not dinheiro else ""
                 if re.fullmatch(r"\d+(?:[.,]\d+)*",str(sozinho)):
-                    d["valor"]=sozinho
+                    d["valor"]=moeda_validada(sozinho, positivo=True)
                     return d
         elif not d.get("tipo") and t in ("1", "2", "3", "4"):
             d.update(tipo="pagar" if t in ("1", "3") else "receber", status="pago" if t in ("1", "2") else "aberto")
@@ -189,6 +313,7 @@ def campos(m, texto, antes, hoje):
         if pedido and not re.search(r"[;:,]",pedido[1]) and not re.search(r"\b(?:tecnico|servico|atividade|previsao)\b",norm(pedido[1])):
             d["cliente"]=pedido[1].strip(" .")
             return d
+        prefixo_nome = bool(re.match(r"^(?:(?:criar|crie|abrir|abra|nova)\s+(?:uma )?)?(?:os|ordem de servico)\b\s+para\s+", t))
         raw = re.sub(r"^(?:(?:criar|crie|abrir|abra|nova)\s+(?:uma )?)?(?:OS|ordem de serviço)\b\s*(?:para\s+)?", "", raw, flags=re.I)
         raw, t = texto_normal(raw)
     if m == "gerador":
@@ -201,7 +326,7 @@ def campos(m, texto, antes, hoje):
         # Distinguish technical activities from cost items and commercial fields.
         # Natural scope edits must update the structured composition as well.
         alteracao = re.match(r"^(substitua|substituir|troque|remova|retire|exclua|inclua|adicione|acrescente|insira)\s+(?:(?:somente|apenas|so)\s+)?(?:a |o |uma |um )?(?:atividade(?: de|:)?\s+)?(.+)$", t)
-        if alteracao and not re.match(r"^(?:material|mao de obra|adicional|custo)\b", alteracao[2]):
+        if alteracao and not re.match(r"^(?:material|mao de obra|adicional|custo)\b", alteracao[2]) and not re.match(r"^(?:"+"|".join(sorted(map(re.escape,aliases),key=len,reverse=True))+r")\b\s*(?::|para\b|pra\b|por\b)", alteracao[2]):
             op = alteracao[1]
             trecho = raw[alteracao.start(2):].strip(" .")
             trecho = re.split(r"[.!]\s*(?:preserve|mantenha|nao altere|não altere)\b", trecho, maxsplit=1, flags=re.I)[0].strip(" .")
@@ -416,33 +541,31 @@ def campos(m, texto, antes, hoje):
             else:
                 itens.append({chave:nome,**attrs})
             return d
-    if m in ("gerador","os") and re.match(r"^(?:substitua|troque|remova|retire|inclua|adicione|acrescente)\b",t):
-        chave="escopo" if m=="gerador" else "relato_cliente"
-        atual=str(d.get(chave,""))
-        sub=re.fullmatch(r"(?:substitua|troque) (?:(?:apenas|somente) )?(?:a |o )?(.+?) (?:por|pelo|pela) (.+)",raw,re.I)
-        rem=re.fullmatch(r"(?:remova|retire) (?:(?:apenas|somente) )?(?:a |o )?(.+)",raw,re.I)
-        add=re.fullmatch(r"(?:inclua|adicione|acrescente) (.+)",raw,re.I)
-        if sub or rem:
-            trecho=(sub or rem)[1].strip(" .")
-            orig, sombra=texto_normal(atual)
-            _, alvo=texto_normal(trecho)
-            matches=list(re.finditer(r"(?<!\w)"+re.escape(alvo)+r"(?!\w)",sombra,re.I))
-            if len(matches)!=1:
-                raise ValueError("escopo ambiguo")
-            pos=matches[0]
-            d[chave]=(orig[:pos.start()]+(sub[2].strip(" .") if sub else "")+orig[pos.end():]).strip()
-            return d
-        if add:
-            trecho=add[1].strip(" .")
-            if norm(trecho) not in norm(atual):
-                d[chave]=(atual.rstrip(" .")+"; " if atual else "")+trecho+"."
-            return d
+    # Labelled field corrections take priority over changes to a technical clause.
+    # A free-form clause is edited only when the target is uniquely identified.
     labels = "|".join(sorted(map(re.escape, aliases), key=len, reverse=True))
-    pat = re.compile(rf"(?:^|[;\n]+\s*|,\s*|\s+e\s+){EDIT}({labels})\b(?:\s*:\s*|\s+(?:(?:para|pra|de|em|por)\s+)?)(?=\S)")
+    comando_campo = re.match(rf"^{EDIT}(?:{labels})\b\s*(?::|para\b|pra\b|por\b)", t)
+    if m in ("gerador","os","cadastro","lancamento") and not comando_campo:
+        edicao = editar_texto(m, raw, d)
+        if edicao is not None:
+            return edicao
+    labels = "|".join(sorted(map(re.escape, aliases), key=len, reverse=True))
+    pat = re.compile(rf"(?:^|[;\n]+\s*|,\s*|\s+e\s+|\s+com\s+){EDIT}({labels})\b(?:\s*:\s*|\s+(?:(?:para|pra|de|em|por|eh)\s+)?)(?=\S)")
     matches = list(pat.finditer(t))
-    if matches and matches[0].start() == 0:
+    if prefixo_nome and (not matches or matches[0].start() > 0):
+        prefixo = raw[:matches[0].start() if matches else len(raw)].strip(" ,.;!")
+        chave = {"cadastro":"nome","os":"cliente","lancamento":"descricao"}.get(m)
+        if prefixo and chave:
+            d[chave] = prefixo
+            if not matches:
+                return d
+    if matches and (matches[0].start() == 0 or prefixo_nome):
+        vistos = set()
         for i, match in enumerate(matches):
             k = aliases[match[1]]
+            if k in vistos:
+                raise ValueError("campo repetido")
+            vistos.add(k)
             v = raw[match.end():matches[i+1].start() if i+1 < len(matches) else len(raw)].strip(" ,.;!")
             if not v or re.search(r"\b(?:e|mas)\s+(?:nao|confirme|aprove|cancele)\b", norm(v)):
                 raise ValueError(k)
@@ -459,12 +582,29 @@ def campos(m, texto, antes, hoje):
                 v = v.rstrip("% ")
                 gerador.numero(v)
             elif m == "gerador" and k == "preco":
-                v = moeda_textual(v)
+                v = moeda_validada(v, positivo=True)
                 d["lucro_desejado"] = ""
             elif k in ("valor","lucro_desejado","preco_custo","preco_venda","valor_venda","custo","salario_base"):
-                v = moeda_textual(v)
+                v = moeda_validada(v, positivo=k in ("valor","valor_venda","preco_venda"))
+            elif m == "lancamento" and k in ("tipo","status"):
+                v = norm(v)
+                v = {"a pagar":"pagar","a receber":"receber","em aberto":"aberto","pendente":"aberto","quitado":"pago","recebido":"pago"}.get(v,v)
+                if v not in (("pagar","receber") if k=="tipo" else ("aberto","pago")):
+                    raise ValueError(k)
+            if not v or len(str(v))>5000 or re.search(r"<[a-zA-Z/!]|\x00", str(v)):
+                raise ValueError(k)
             d[k] = v
         return d
+    if m=="os" and d.get("cliente") and d.get("tecnico") and raw and not re.match(r"^(?:alter|mud|corrig|remov|retir|inclu|confirm|aprov|cancel|menu|voltar|continuar|previa|listar|consult|bom|boa)\b",t):
+        if not d.get("data_previsao"):
+            try:
+                d["data_previsao"]=data(raw,hoje)
+                return d
+            except ValueError:
+                pass
+        if not d.get("relato_cliente") and not re.search(r"[?;]",raw):
+            d["relato_cliente"]=raw.strip(" .")
+            return d
     if d != antes and not antes.get("nome") and m == "cadastro" and not re.search(r"[:,;]", raw):
         d["nome"] = raw.strip(" .")
         return d
@@ -476,23 +616,23 @@ def campos(m, texto, antes, hoje):
         if not re.match(r"^(?:alter|mud|corrig|remov|retir|inclu|confirm|aprov|gerar|cancel|menu|voltar|continuar|previa|baixar|listar|consult)", t):
             k = next((k for k in ("descricao","valor","pessoa","categoria","atividade","data","forma","documento") if not d.get(k)), None)
             if k:
-                d[k] = data(raw,hoje) if k == "data" else moeda_textual(raw) if k=="valor" else raw.strip(" .")
+                d[k] = data(raw,hoje) if k == "data" else moeda_validada(raw, positivo=True) if k=="valor" else raw.strip(" .")
                 return d
     if m == "cadastro" and d.get("tipo") and d.get("nome") and not re.search(r"[:,;]",raw):
         obrig = {"fornecedor":["categoria"],"funcionario":["cargo"],"servico":["unidade","valor_venda"],"produto":["unidade","preco_venda"]}
         k = next((k for k in obrig.get(d["tipo"],[]) if not d.get(k)),None)
         if k and not re.match(r"^(?:alter|mud|corrig|remov|retir|inclu|confirm|aprov|cancel|menu|voltar|continuar|previa)",t):
-            d[k]=moeda_textual(raw) if k in ("valor_venda","preco_venda") else raw.strip(" .")
+            d[k]=moeda_validada(raw, positivo=True) if k in ("valor_venda","preco_venda") else raw.strip(" .")
             return d
     return d if d != antes and not t else None
 
 
 def preservar(modelo, antes, novos):
-    # A partial AI extraction has no authority to erase already validated values.
-    # Explicit list removals must pass the deterministic editor or be clarified.
+    # A partial AI extraction may fill blanks, never replace an already supplied field.
+    # Explicit edits must pass the deterministic editor or be clarified.
     d = copy.deepcopy(antes)
     for k in modelo:
-        if k in novos and novos[k] not in ("", None, [], {}):
+        if k in novos and novos[k] not in ("", None, [], {}) and d.get(k) in ("",None,[],{}):
             d[k] = novos[k]
     return d
 

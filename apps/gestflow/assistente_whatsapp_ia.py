@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-21T14:45:38-03:00
-# Motivo: Roteamento de PDF próprio, estado de rascunho e redação do gerador ancorada no conteúdo confirmado.
+# Último recode: 2026-12-21T19:44:57-03:00
+# Motivo: Edição oficial segura de cadastros, títulos e OS; retomada, confirmação e contexto de leitura separado do rascunho.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -288,6 +288,24 @@ class Contexto:
                 "INSERT INTO wa_agentes VALUES(?,?,?,?,?,?,?)",
                 (*self.key, json.dumps(d, ensure_ascii=False), self.a._wa_vinculo_agora()),
             )
+
+    def contexto_consulta_modulo(self, novo=None):
+        """Read-only navigation metadata is physically separated from commercial drafts."""
+        existe=self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wa_modulo_consulta'").fetchone()
+        if novo is None:
+            if not existe:
+                return ""
+            row=self.conn.execute("SELECT dominio FROM wa_modulo_consulta"+FILTRO+" AND ts>?",(*self.key,self.a._wa_vinculo_agora()-600)).fetchone()
+            return row[0] if row else ""
+        if not existe and not novo:
+            return ""
+        self.travar()
+        if not existe:
+            self.conn.execute("CREATE TABLE IF NOT EXISTS wa_modulo_consulta(telefone TEXT PRIMARY KEY,usuario_id INTEGER,empresa_id INTEGER,versao INTEGER,vinculo INTEGER,dominio TEXT,ts INTEGER)")
+        self.conn.execute("DELETE FROM wa_modulo_consulta WHERE telefone=?",self.key[:1])
+        if novo:
+            self.conn.execute("INSERT INTO wa_modulo_consulta VALUES(?,?,?,?,?,?,?)",(*self.key,novo,self.a._wa_vinculo_agora()))
+        return ""
 
     def acesso(self, m):
         if m == "lancamento":
@@ -1083,6 +1101,125 @@ class Contexto:
         return previa(), None
 
 
+    def editar_modulo_oficial(self, texto, tipo, alvo=None):
+        """Metadata changes to existing active records; financial and OS lifecycle stays separate."""
+        t = norm(texto).strip("!?. ")
+        info = self.info
+        if alvo:
+            entidade, ref = alvo
+            tabela = {"titulo":"financeiro_titulos","os":"ordens_servico",**cadastro.TIPOS}[entidade]
+            modulo = "financeiro" if entidade=="titulo" else tabela
+            self.exigir(modulo,"editar")
+            self.travar()
+            if entidade=="os" and ref.startswith("os-"):
+                row = self.conn.execute("SELECT * FROM ordens_servico WHERE empresa_id=? AND lower(numero)=?", (self.eid,ref)).fetchone()
+            else:
+                row = self.conn.execute(f"SELECT * FROM {tabela} WHERE empresa_id=? AND id=?", (self.eid,int(ref.lstrip("#")))).fetchone()
+        else:
+            entidade, tabela, modulo = (info[k] for k in ("entidade","tabela","modulo"))
+            self.exigir(modulo,"editar")
+            self.travar()
+            row = self.conn.execute(f"SELECT * FROM {tabela} WHERE empresa_id=? AND id=?", (self.eid,info["id"])).fetchone()
+        if not row:
+            return "Registro não localizado nesta empresa.",None
+        atual = dict(row)
+        if entidade=="titulo":
+            if atual["status"] not in ("aberto","vencido") or atual.get("origem")!="manual" or atual.get("origem_id"):
+                return "Somente títulos manuais em aberto podem ser editados aqui. Use o painel para os demais.",None
+            campos = {"descricao":"descricao","pessoa":"pessoa","valor":"valor","data":"data_vencimento",
+                      "forma":"forma_pagamento","documento":"documento","observacoes":"observacoes"}
+            parser = "lancamento"
+        elif entidade=="os":
+            if atual.get("finalizado_em") or self.a.status_final_operacional("ordens_servico", atual["status"]) or norm(atual["status"]) in ("cancelado","cancelada"):
+                return "OS encerrada ou cancelada; use o painel.",None
+            campos = {k:k for k in ("relato_cliente","diagnostico","observacoes","data_previsao","hora_entrada","equipamento","local_servico")}
+            parser = "os"
+        else:
+            if norm(atual["status"])!="ativo":
+                return "Cadastro inativo; use o painel.",None
+            # Do not alter identifiers, employment, prices, units, tax or composition links.
+            editaveis = {"cliente":"telefone email cidade","fornecedor":"telefone email cidade observacoes",
+                         "funcionario":"telefone email cidade observacoes",
+                         "produto":"observacoes","servico":"observacoes"}
+            campos = {k:k for k in editaveis[entidade].split()}
+            parser = "cadastro"
+        campos = {k:v for k,v in campos.items() if v in atual}
+        assinatura = hashlib.sha256(json.dumps(atual,sort_keys=True,default=str,ensure_ascii=False).encode()).hexdigest()
+        if alvo:
+            self.salvar(dict(m="mod_edicao",entidade=entidade,tabela=tabela,modulo=modulo,id=atual["id"],snapshot=assinatura,d={},hist=[]))
+            return "*Edição de "+entidade+" #"+str(atual["id"])+"*\nCampos permitidos: "+", ".join(campos)+"\nAjuste os dados e digite CONFIRMAR EDIÇÃO após conferir a prévia. CANCELAR descarta.",None
+        if t in ("cancelar","descartar","cancelar edicao") and tipo=="text":
+            self.salvar({})
+            return "Edição cancelada; o registro oficial foi preservado.",None
+        if assinatura!=info["snapshot"]:
+            self.salvar({})
+            return "Registro alterado em outra sessão. Inicie uma nova edição; nada foi gravado.",None
+        alteracoes = dict(info.get("d",{}))
+        hist = list(info.get("hist",[]))
+        def previa():
+            return ("*Prévia de edição • "+entidade+" #"+str(atual["id"])+"*\n"+
+                    "\n".join(k.replace("_"," ")+": "+str(atual.get(campos[k]) or "—")+" → "+str(v) for k,v in alteracoes.items())+
+                    "\n"+("Digite CONFIRMAR EDIÇÃO para gravar; CANCELAR descarta." if alteracoes else "Nenhum ajuste informado."))
+        if t=="confirmar edicao":
+            if tipo!="text" or not alteracoes:
+                return "Informe ajustes e confirme por texto.",None
+            patch = {campos[k]:v for k,v in alteracoes.items()}
+            token=transacao.set(Unidade(self.conn))
+            try:
+                if entidade=="titulo":
+                    if not self.a.atualizar_financeiro_titulo_db(atual["id"],dict(atual,**patch),"Edição confirmada pelo WhatsApp"):
+                        raise ValueError("título indisponível")
+                else:
+                    # Explicit metadata allowlist only: no lifecycle, relation, stock, or monetary mutations.
+                    if entidade=="os" and not (patch.get("relato_cliente",atual.get("relato_cliente")) or patch.get("diagnostico",atual.get("diagnostico"))):
+                        return "Preserve o relato ou o diagnóstico da OS.",None
+                    colunas = ",".join(k+"=?" for k in patch)
+                    self.conn.execute(f"UPDATE {tabela} SET {colunas} WHERE id=? AND empresa_id=?",(*patch.values(),atual["id"],self.eid))
+                self.a.registrar_atividade_usuario("edicao",modulo,"Edição confirmada pelo WhatsApp",
+                    "/assistente/whatsapp/interno",registro_id=atual["id"],
+                    dados_anteriores={k:atual[k] for k in patch},dados_novos=patch)
+                self.salvar({})
+                return "Registro #"+str(atual["id"])+" atualizado. Nenhum novo registro foi criado.",None
+            finally:
+                transacao.reset(token)
+        if t in ("continuar","previa","retomar"):
+            return previa(),None
+        if t in ("voltar","desfazer") and tipo=="text":
+            alteracoes=hist.pop() if hist else alteracoes
+        elif modulos.cautela(t) or aceite_escopo(texto) or tipo not in ("text","audio"):
+            return "Nada foi alterado. "+previa(),None
+        else:
+            base={k:atual[v] or "" for k,v in campos.items()}
+            if parser=="cadastro":
+                base["tipo"]=entidade
+                base["nome"]=atual["nome"]
+            if parser=="lancamento":
+                base.update(tipo=atual["tipo"],status=atual["status"])
+            base.update(alteracoes)
+            try:
+                novo=modulos.campos(parser,texto,base,self.a.hoje_empresa())
+                if novo is None:
+                    raise ValueError("campo")
+                delta={k:v for k,v in novo.items() if v!=base.get(k)}
+                if set(delta)-set(campos):
+                    raise ValueError("campo protegido")
+                if any(not str(v).strip() or len(str(v))>5000 or re.search(r"<[a-zA-Z/!]|\x00",str(v)) for v in delta.values()):
+                    raise ValueError("campo")
+                if "valor" in delta:
+                    delta["valor"]=self.a._formatar_decimal_brl(self.a._decimal_moeda(modulos.moeda_validada(delta["valor"],positivo=True)))
+                if "email" in delta and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",delta["email"]):
+                    raise ValueError("e-mail")
+                if "telefone" in delta and not 8<=len(re.sub(r"\D","",delta["telefone"]))<=15:
+                    raise ValueError("telefone")
+            except ValueError:
+                return "Campo inválido, ambíguo ou protegido. Os dados foram preservados. "+previa(),None
+            if delta:
+                hist.append(dict(alteracoes))
+                alteracoes.update(delta)
+                alteracoes={k:v for k,v in alteracoes.items() if str(v)!=str(atual[campos[k]] or "")}
+        self.salvar(dict(info,d=alteracoes,hist=hist[-8:]))
+        return previa(),None
+
     def pdf_orcamento(self, t, m, ctx):
         """PDF próprio: referência inequívoca, consulta autorizada, sem operação comercial."""
         if re.search(r"\b(?:outra empresa|outro usuario|sem permissao|sem autorizacao)\b", t):
@@ -1142,11 +1279,18 @@ class Contexto:
                 return "Áudio indisponível. Envie texto.", None
             texto = a._wa_audio_transcrever(mid, phone, api)
         t = norm(texto).strip("!?. ")
+        if tipo == "text" and (m in MODS or m == "mod_edicao" or self.info.get("fluxo_suspenso")):
+            # Natural navigation is interpreted before fields, including suspended drafts.
+            if re.fullmatch(r"(?:desfac[ae]|desfazer|reverta|volte) (?:a )?(?:ultima alteracao|ultima edicao|versao anterior|uma etapa)(?: (?:do|da) (?:escopo|rascunho|ficha))?", t):
+                texto = t = "voltar"
+            elif re.fullmatch(r"(?:continue|continuar|retome|retomar)(?: (?:de onde parei|o rascunho|rascunho|a ficha|a operacao))?|(?:mostre|mostrar|ver|veja) (?:a |o )?(?:previa|rascunho|ficha)(?: atual)?", t):
+                texto = t = "continuar"
         anexo = tipo in ("image", "document")
         if tipo not in ("text", "audio", "image", "document"):
             return "Use texto, áudio, foto ou PDF de até 4 MB.", None
         if tipo in ("text", "audio") and saudacao(texto):
-            ativo = bool(ctx["etapas"] or m in MODS or m == "orc_edicao" or self.info.get("fluxo_suspenso"))
+            self.contexto_consulta_modulo("")
+            ativo = bool(ctx["etapas"] or m in MODS or m in ("orc_edicao","mod_edicao") or self.info.get("fluxo_suspenso"))
             if ativo:
                 return saudacao(texto) + " Seu rascunho foi preservado. Envie CONTINUAR para retomá-lo ou MENU para outras opções.", None
             self.salvar({"m": "menu"})
@@ -1154,21 +1298,32 @@ class Contexto:
         if tipo in ("text", "audio") and pergunta_campos(texto):
             return resposta_campos(), None
         if tipo == "text" and t in ("menu", "menu principal", "voltar ao menu", "inicio"):
+            self.contexto_consulta_modulo("")
             anterior = self.info.get("fluxo_suspenso")
             if m not in ("", "menu", "orc_menu", "orc_consulta"):
                 anterior = dict(self.info)
             self.salvar(dict(m="menu", fluxo_suspenso=anterior) if anterior else {"m": "menu"})
             return MENU, None
-        if tipo == "text" and m != "orc_edicao" and not re.search(r"\?", texto):
+        if tipo == "text" and m not in ("orc_edicao","mod_edicao") and not re.search(r"\?", texto):
             pdf = self.pdf_orcamento(t, m, ctx)
             if pdf is not None:
                 return pdf, None
         if tipo in ("text", "audio") and re.fullmatch(
                 r"(?:(?:qual (?:e )?|como esta )?(?:o )?(?:status|situacao|estado) (?:do |de )?(?:meu |o )?rascunho(?: atual)?|(?:existe|tenho) (?:um )?rascunho(?: ativo)?)", t):
-            if not (m in MODS or m == "orc_edicao" or self.info.get("fluxo_suspenso") or ctx["etapas"]):
+            if not (m in MODS or m in ("orc_edicao","mod_edicao") or self.info.get("fluxo_suspenso") or ctx["etapas"]):
                 return "Nenhum rascunho ativo nesta sessão.", None
             etapa = ctx["etapas"].get("orcamentos") or ctx["etapas"].get("financeiro")
             return "Há um rascunho ou operação pendente" + (f" • etapa: {etapa.replace('_',' ')}." if etapa else ".") + " Envie CONTINUAR para retomar.", None
+        if m == "mod_edicao" and tipo in ("text","audio"):
+            return self.editar_modulo_oficial(texto,tipo)
+        pedido_edicao = re.fullmatch(r"(?:editar|edite|alterar) (?:o |a )?(cliente|fornecedor|funcionario|produto|servico|titulo|conta|os|ordem de servico) (?:id )?(#?\d{1,10}|os-\d{4}-\d+)",t)
+        if pedido_edicao and tipo=="text":
+            if ctx["etapas"] or self.info.get("fluxo_suspenso") or m in MODS or m=="orc_edicao":
+                return "Conclua ou cancele o rascunho pendente antes de editar outro registro.",None
+            alvo={"conta":"titulo","ordem de servico":"os"}.get(pedido_edicao[1],pedido_edicao[1])
+            if pedido_edicao[2].startswith("os-") and alvo!="os":
+                return "Informe o ID do registro.",None
+            return self.editar_modulo_oficial(texto,tipo,(alvo,pedido_edicao[2]))
         if m == "orc_edicao" and tipo in ("text","audio"):
             return self.editar_oficial(texto,tipo)
         if tipo == "text" and m == "orc_consulta" and t in ("editar","edite","editar orcamento","editar este orcamento"):
@@ -1186,7 +1341,10 @@ class Contexto:
                 if not permitidos:
                     raise PermissionError
                 return "*Cadastros — consulta*\nEnvie LISTE seguido de: " + ", ".join(permitidos) + "." + aviso, None
-            return financeiro.consulta(self, {"6": "contas a pagar", "7": "contas a receber"}[t]) + aviso, None
+            consulta = {"6": "contas a pagar", "7": "contas a receber"}[t]
+            resposta = financeiro.consulta(self, consulta)
+            self.contexto_consulta_modulo(consulta)
+            return resposta + aviso, None
         if tipo in ("text", "audio"):
             # Read-only cross-module consultations precede draft interpretation.
             if m == "orc_consulta" and pergunta_divergencia_documental(t):
@@ -1200,15 +1358,20 @@ class Contexto:
                 r"|\b(?:orcamento|proposta) (?:da|do|de|para) ", _normalizar_consulta_orcamento(t))
             if (m in MODS and pedido_orcamento and consulta_gravada and consulta_textual(t, m)
                     and not re.search(r"\b(?:rascunho|previa)\b", t) and intencao_rascunho(texto) != "continuar"):
+                self.contexto_consulta_modulo("")
                 return consulta_segura(self, t, m), None
             consulta_financeira = bool(re.match(r"^como (?:esta|estao|vai|vao|anda|andam|ficou)\b",t)
                                       and re.search(r"\b(?:financeiro|contas a pagar|contas a receber)\b",t))
             if not pedido_orcamento and (consulta_financeira or not modulos.cautela(t) or re.match(r"^(?:qual|quais|quanto|quantos|quantas)\b", t)):
-                consulta = modulos.consulta(self, t, m)
+                complemento = modulos.complementar(t,self.contexto_consulta_modulo())
+                consulta = modulos.consulta(self, complemento or t, m)
                 if consulta is not None:
                     ativo = m in MODS or self.info.get("fluxo_suspenso") or ctx["etapas"]
+                    # Consultation context lives apart from draft/confirmation state.
+                    self.contexto_consulta_modulo(modulos.contexto_consulta(complemento or t))
                     return consulta + ("\nRascunho preservado. Envie CONTINUAR." if ativo else ""), None
-            if m in MODS and modulos.cautela(t):
+            self.contexto_consulta_modulo("")
+            if m in MODS and (modulos.cautela(t) or "?" in texto):
                 return "Nada foi alterado. Informe o campo e o novo valor quando desejar continuar.", None
             destino = modulos.identificar(t)
             if m in MODS and ((destino and destino != m and re.match(r"^(?:quero|preciso|novo|nova|criar|crie|abrir|abra|cadastrar|cadastre|gerador|financeiro|lancar|registre)\b",t))
@@ -1223,7 +1386,7 @@ class Contexto:
 
             if m in MODS and t in ("desfaca a ultima alteracao", "desfazer a ultima alteracao", "retomar", "continue", "continuar rascunho", "mostrar previa", "ver previa"):
                 t = "voltar" if t.startswith("desf") else "continuar"
-            if m in MODS and (aceite_escopo(texto) or t in ("sim pode gravar", "sim pode confirmar")):
+            if m in MODS and (aceite_escopo(texto) or t in ("sim pode gravar", "sim pode confirmar", "esta certo", "está certo", "pode seguir", "pode prosseguir", "isso", "tudo certo")):
                 return ("Confira a prévia. Para gravar esta operação, digite " + COMANDOS[m] + "." if self.info.get("assinatura")
                         else "A prévia ainda está incompleta. Envie CONTINUAR para conferir os dados pendentes."), None
             if m in MODS and tipo == "text" and t in ("pode " + norm(COMANDOS[m]), "sim, " + norm(COMANDOS[m])):
@@ -1250,7 +1413,9 @@ class Contexto:
                     texto = {"2":"financeiro","4":"cadastros","5":"gerador","6":"contas a pagar","7":"contas a receber"}[t]
                     t = norm(texto)
                     if t in ("contas a pagar","contas a receber"):
-                        return financeiro.consulta(self,t), None
+                        resposta = financeiro.consulta(self,t)
+                        self.contexto_consulta_modulo(t)
+                        return resposta, None
                 alvo = modulos.identificar(t)
                 # The established OS conversion and global-budget flows keep priority.
                 if alvo and (not pedido_orcamento or alvo=="gerador" or alvo=="os" and not re.search(r"\b(?:convert\w*|transform\w*|convers\w*|ger\w*)\b",t)) and not consulta_textual(t,m):
@@ -2442,6 +2607,8 @@ def provar_operacao_dev(a, caso, passos=None):
 
 _REGRESSOES_REAIS_DEV = {376: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_financeiro_como_esta', 377: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_cadastros_genericos', 378: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_gerador_natural_edicao', 379: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_audio_escopo_ativo', 380: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_pergunta_nao_confirmada', 381: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_confirmada', 382: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_cancelar', 383: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_versao', 384: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_protegida'}
 _REGRESSOES_REAIS_DEV.update({385: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_financeiro_continuacao', 386: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_escopo_cliente_sem_comando', 387: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_escopo_completo_gerar', 388: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_gerador_composto_substituir', 389: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_gerador_composto_remover_desfazer', 390: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_gerador_sem_relatorio_inventado', 391: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_pdf_reenvio_natural', 392: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_pdf_isolamento_e_permissao', 393: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_pdf_fila_retentativa', 394: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_status_cancelado'})
+
+_REGRESSOES_REAIS_DEV.update({i: f"test_whatsapp_modulos_regression.ExtensaoModulos.test_{i}" for i in range(395,461)})
 
 def provar_regressao_real_dev(caso):
     """Allowlisted local assertions on a freshly initialized database, no user data."""

@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-21T19:19:57-03:00
-# Motivo: regressões da auditoria real MAIN de 27 interações: título residual e abreviação de atividade.
+# Último recode: 2026-12-21T19:44:57-03:00
+# Motivo: 66 testes independentes de linguagem natural e segurança em todos os módulos.
 import copy
 import json
 import unittest
@@ -1176,6 +1176,625 @@ class AuditoriaReal59(unittest.TestCase):
             self.assertIn("Nenhum rascunho ativo",f.send("Qual o status do meu rascunho?"))
             self.assertEqual(f.count(),0)
 
+
+class ExtensaoModulos(unittest.TestCase):
+    """Cenários independentes do handler e banco fictício; sem chamadas externas."""
+
+    def test_395(self):
+        """Cadastrar cliente com nome, telefone e cidade na mesma mensagem sem trocar dados."""
+        with ModFixture() as f:
+            f.send("Cadastre cliente Delta Industrial, telefone 71911112222, cidade Camaçari")
+            d=f.draft()["d"]
+            self.assertEqual((d["tipo"],d["nome"],d["telefone"],d["cidade"]),("cliente","Delta Industrial","71911112222","Camaçari"))
+            self.assertTrue(f.draft()["assinatura"])
+            self.assertEqual(f.count_table("clientes"),1)
+
+    def test_396(self):
+        """Corrigir cidade espontaneamente e preservar e-mail e telefone."""
+        with ModFixture() as f:
+            f.send("Cadastre cliente Delta, tel 71911112222, email delta@example.invalid")
+            f.send("Na verdade, cidade Lauro de Freitas")
+            d=f.draft()["d"]
+            self.assertEqual(d["cidade"],"Lauro de Freitas")
+            self.assertEqual(d["email"],"delta@example.invalid")
+            self.assertEqual(d["telefone"],"71911112222")
+
+    def test_397(self):
+        """Criar fornecedor com categoria antes do nome e desfazer a alteração de observação."""
+        with ModFixture() as f:
+            f.send("Cadastrar fornecedor")
+            f.send("categoria Material; cidade Salvador; nome Delta")
+            before=copy.deepcopy(f.draft()["d"])
+            f.send("observação: Entrega local")
+            f.send("Desfaça a última alteração da ficha")
+            self.assertEqual(f.draft()["d"],before)
+
+    def test_398(self):
+        """Cadastrar funcionário usando função e contato sem expor remuneração em consultas."""
+        with ModFixture() as f:
+            f.send("Cadastre funcionário Pessoa Delta, função Eletricista, telefone 71912345678")
+            d=f.draft()["d"]
+            self.assertEqual((d["tipo"],d["nome"],d["cargo"],d["telefone"]),("funcionario","Pessoa Delta","Eletricista","71912345678"))
+            self.assertTrue(f.draft()["assinatura"])
+
+    def test_399(self):
+        """Cadastrar produto com preço por extenso e rejeitar valor comercial inválido."""
+        with ModFixture() as f:
+            f.send("Cadastre produto Cabo Delta, unidade m, preço de venda cento e cinquenta reais")
+            before=copy.deepcopy(f.draft()["d"])
+            self.assertEqual(before["preco_venda"],"150")
+            f.send("Corrija o preço de venda para menos cinquenta")
+            self.assertEqual(f.draft()["d"],before)
+
+    def test_400(self):
+        """Cadastrar serviço com campos fora da ordem e confirmação natural que não grava."""
+        with ModFixture() as f:
+            f.send("Cadastrar serviço")
+            f.send("valor de venda 250; unidade hora; nome Inspeção Delta")
+            before=copy.deepcopy(f.draft()["d"])
+            self.assertEqual(before["valor_venda"],"250")
+            f.send("Tudo certo")
+            self.assertEqual(f.draft()["d"],before)
+            self.assertEqual(f.count_table("servicos"),0)
+
+    def test_401(self):
+        """Editar cadastro de cliente oficial por ID somente após prévia e confirmação."""
+        with ModFixture() as f:
+            before=dict(f.conn.execute("SELECT * FROM clientes WHERE id=1").fetchone())
+            self.assertIn("Edição de",f.send("Editar cliente 1"))
+            f.send("Troque o telefone para 71912345678")
+            self.assertEqual(dict(f.conn.execute("SELECT * FROM clientes WHERE id=1").fetchone()),before)
+            self.assertIn("atualizado",f.send("CONFIRMAR EDIÇÃO"))
+            r=dict(f.conn.execute("SELECT * FROM clientes WHERE id=1").fetchone())
+            self.assertEqual(r,dict(before,telefone="71912345678"))
+            f.send("CONFIRMAR EDIÇÃO")
+            self.assertEqual(f.count_table("clientes"),1)
+
+    def test_402(self):
+        """Editar observações de fornecedor e cancelar sem mudança no cadastro oficial."""
+        with ModFixture() as f:
+            f.conn.execute("INSERT INTO fornecedores(empresa_id,nome,status,observacoes) VALUES(1,'DELTA','ativo','Entrega local')")
+            f.conn.commit()
+            oid=f.conn.execute("SELECT id FROM fornecedores WHERE nome='DELTA'").fetchone()[0]
+            before=dict(f.conn.execute("SELECT * FROM fornecedores WHERE id=?",(oid,)).fetchone())
+            f.send("Editar fornecedor "+str(oid)); f.send("Inclua retirada no balcão nas observações")
+            self.assertIn("retirada no balcão",f.draft()["d"]["observacoes"])
+            f.send("CANCELAR")
+            self.assertEqual(dict(f.conn.execute("SELECT * FROM fornecedores WHERE id=?",(oid,)).fetchone()),before)
+
+    def test_403(self):
+        """Proteger identificadores do cadastro e empresa de terceiros em edição oficial."""
+        with ModFixture() as f:
+            self.assertIn("não localizado",f.send("Editar cliente 2"))
+            f.send("Editar cliente 1"); f.send("Altere nome para OUTRO")
+            self.assertEqual(f.draft()["d"],{})
+            f.send("CONFIRMAR EDIÇÃO")
+            self.assertEqual(f.conn.execute("SELECT nome FROM clientes WHERE id=1").fetchone()[0],"CLIENTE ALFA")
+
+    def test_404(self):
+        """Consultar clientes ativos após listar cadastro e não expor outra empresa."""
+        with ModFixture() as f:
+            f.conn.execute("INSERT INTO clientes(empresa_id,nome,status) VALUES(1,'DELTA INATIVO','inativo')")
+            f.conn.commit()
+            first=f.send("Liste clientes")
+            self.assertIn("DELTA INATIVO",first)
+            r=f.send("E os ativos?")
+            self.assertIn("CLIENTE ALFA",r)
+            self.assertNotIn("DELTA INATIVO",r)
+            self.assertNotIn("CLIENTE PRIVADO",r)
+            self.assertFalse(f.draft())
+
+    def test_405(self):
+        """Registrar despesa paga em linguagem natural com demais campos explícitos."""
+        with ModFixture() as f:
+            f.send("Paguei 90,25 de combustível, pessoa Posto Delta, categoria Transporte")
+            d=f.draft()["d"]
+            self.assertEqual((d["valor"],d["descricao"],d["pessoa"],d["categoria"]),("90,25","combustível","Posto Delta","Transporte"))
+            self.assertEqual((d["tipo"],d["status"]),("pagar","pago"))
+
+    def test_406(self):
+        """Corrigir valor e forma juntos, preservando os campos da conta."""
+        with ModFixture() as f:
+            before=f.finance()["d"]
+            f.send("Na verdade, valor 1.350,70 e pagto pix")
+            d=f.draft()["d"]
+            self.assertEqual(d["valor"],"1350,70")
+            self.assertEqual(d["forma"],"pix")
+            self.assertEqual(d["pessoa"],before["pessoa"])
+
+    def test_407(self):
+        """Bloquear valores negativos e zero sem apagar quantia validada."""
+        with ModFixture() as f:
+            before=f.finance()["d"]
+            f.send("Valor -200")
+            self.assertEqual(f.draft()["d"],before)
+            f.send("Valor zero")
+            self.assertEqual(f.draft()["d"],before)
+
+    def test_408(self):
+        """Desfazer correção espontânea e recuperar o valor anterior."""
+        with ModFixture() as f:
+            before=f.finance()["d"]
+            f.send("Quer dizer, valor duzentos e vinte reais")
+            self.assertEqual(f.draft()["d"]["valor"],"220")
+            f.send("Reverta a última alteração")
+            self.assertEqual(f.draft()["d"],before)
+
+    def test_409(self):
+        """Pergunta hipotética de vencimento e pagamento não altera rascunho."""
+        with ModFixture() as f:
+            before=copy.deepcopy(f.finance())
+            f.send("Se eu mudar o vencimento, muda a forma de pagamento?")
+            self.assertEqual(f.draft(),before)
+            self.assertEqual(f.count_table("financeiro_titulos"),0)
+
+    def test_410(self):
+        """Adicionar observação financeira sem repetir nem substituir a descrição."""
+        with ModFixture() as f:
+            before=f.finance()["d"]
+            f.send("Inclua atender por telefone nas observações")
+            d=f.draft()["d"]
+            self.assertIn("atender por telefone",d["observacoes"])
+            f.send("Inclua atender por telefone nas observações")
+            self.assertEqual(f.draft()["d"],d)
+            self.assertEqual(d["descricao"],before["descricao"])
+
+    def test_411(self):
+        """Retomar após consulta financeira e MENU sem perder rascunho."""
+        with ModFixture() as f:
+            before=copy.deepcopy(f.finance())
+            f.finance_rows()
+            f.send("MENU"); f.send("Liste contas a receber")
+            f.send("Continue de onde parei")
+            self.assertEqual(f.draft(),before)
+
+    def test_412(self):
+        """Consultar saldo excluindo cancelados e títulos de outra empresa."""
+        with ModFixture() as f:
+            f.finance_rows()
+            r=f.send("Qual o saldo financeiro em aberto?")
+            self.assertIn("500,50",r)
+            self.assertIn("150,30",r)
+            self.assertIn("350,20",r)
+            self.assertNotIn("9.999",r)
+            self.assertNotIn("900,00",r)
+
+    def test_413(self):
+        """Impedir lançamento com campo duplicado conflitante sem perder o rascunho."""
+        with ModFixture() as f:
+            before=copy.deepcopy(f.finance())
+            f.send("Valor 500; valor 600")
+            self.assertEqual(f.draft(),before)
+
+    def test_414(self):
+        """Cumprimento após consulta financeira não repete a consulta."""
+        with ModFixture() as f:
+            f.finance_rows()
+            f.send("Liste contas a pagar")
+            r=f.send("Boa tarde")
+            self.assertNotIn("MATERIAL ALFA",r)
+            self.assertIn("Boa tarde",r)
+            self.assertFalse(f.draft().get("d"))
+
+    def test_415(self):
+        """Preencher vencimento abreviado antes de descrição e confirmar data."""
+        with ModFixture() as f:
+            f.send("Nova conta a pagar")
+            f.send("venc amanhã; valor 370,40")
+            f.send("Descrição: Peças; fornecedor Fornecedor Delta")
+            d=f.draft()["d"]
+            self.assertEqual((d["data"],d["valor"],d["pessoa"]),(f.tomorrow,"370,40","Fornecedor Delta"))
+
+    def test_416(self):
+        """Filtrar vencidos como pergunta complementar sem mudar o tipo pagar."""
+        with ModFixture() as f:
+            f.finance_rows()
+            f.send("Liste contas a pagar")
+            r=f.send("E as vencidas?")
+            self.assertIn("ENERGIA BETA",r)
+            self.assertNotIn("RECEITA ALFA",r)
+            self.assertNotIn("MATERIAL ALFA",r)
+
+    def test_417(self):
+        """Mudar filtro para títulos pagos sem misturar receitas ou cancelados."""
+        with ModFixture() as f:
+            f.finance_rows()
+            f.send("Liste contas a pagar")
+            r=f.send("E as pagas?")
+            self.assertIn("QUITADO GAMA",r)
+            self.assertNotIn("RECEITA BETA",r)
+            self.assertNotIn("CANCELADO GAMA",r)
+
+    def test_418(self):
+        """Editar título manual em aberto; mudança de valor e vencimento após confirmação."""
+        with ModFixture() as f:
+            f.finance(); f.send("CONFIRMAR LANÇAMENTO")
+            old=dict(f.conn.execute("SELECT * FROM financeiro_titulos").fetchone())
+            self.assertIn("Edição de",f.send("Editar título 1"))
+            f.send("Altere valor para 1800,55; vencimento hoje")
+            self.assertEqual(dict(f.conn.execute("SELECT * FROM financeiro_titulos").fetchone()),old)
+            self.assertIn("atualizado",f.send("CONFIRMAR EDIÇÃO"))
+            r=dict(f.conn.execute("SELECT * FROM financeiro_titulos").fetchone())
+            self.assertEqual((r["valor"],r["data_vencimento"],r["status"],r["tipo"]),("1.800,55",f.today_s,"aberto","pagar"))
+            self.assertEqual(f.count_table("financeiro_titulos"),1)
+
+    def test_419(self):
+        """Recusar edição de débito já pago."""
+        with ModFixture() as f:
+            f.finance_rows();f.conn.execute("UPDATE financeiro_titulos SET origem='manual'");f.conn.commit()
+            r=f.send("Editar conta 3")
+            self.assertIn("em aberto",r)
+            self.assertFalse(f.draft().get("d"))
+            self.assertEqual(f.conn.execute("SELECT status FROM financeiro_titulos WHERE id=3").fetchone()[0],"pago")
+
+    def test_420(self):
+        """Não editar título com origem vinculada."""
+        with ModFixture() as f:
+            f.finance(); f.send("CONFIRMAR LANÇAMENTO")
+            f.conn.execute("UPDATE financeiro_titulos SET origem='venda',origem_id=7");f.conn.commit()
+            self.assertIn("manuais",f.send("Editar título 1"))
+            self.assertEqual(f.conn.execute("SELECT origem FROM financeiro_titulos").fetchone()[0],"venda")
+
+    def test_421(self):
+        """Recusar confirmação se o título mudou em outra sessão."""
+        with ModFixture() as f:
+            f.finance(); f.send("CONFIRMAR LANÇAMENTO")
+            f.send("Editar título 1");f.send("valor 800")
+            f.conn.execute("UPDATE financeiro_titulos SET observacoes='Outro operador'");f.conn.commit()
+            self.assertIn("outra sessão",f.send("CONFIRMAR EDIÇÃO"))
+            self.assertEqual(f.conn.execute("SELECT valor FROM financeiro_titulos").fetchone()[0],"1.200,45")
+
+    def test_422(self):
+        """Desfazer edição de conta a pagar oficial antes de confirmar."""
+        with ModFixture() as f:
+            f.finance();f.send("CONFIRMAR LANÇAMENTO");f.send("Editar título 1")
+            f.send("valor 800"); f.send("vencimento hoje")
+            f.send("Volte uma etapa")
+            self.assertEqual(set(f.draft()["d"]),{"valor"})
+            f.send("CONFIRMAR EDIÇÃO")
+            r=f.conn.execute("SELECT valor,data_vencimento FROM financeiro_titulos").fetchone()
+            self.assertEqual(tuple(r),("800,00",f.tomorrow))
+
+    def test_423(self):
+        """Impedir edição de situação e baixa por campo em vez do fluxo autorizado."""
+        with ModFixture() as f:
+            f.finance(); f.send("CONFIRMAR LANÇAMENTO");f.send("Editar título 1")
+            f.send("status pago")
+            self.assertEqual(f.draft()["d"],{})
+            f.send("CONFIRMAR EDIÇÃO")
+            self.assertEqual(f.conn.execute("SELECT status FROM financeiro_titulos").fetchone()[0],"aberto")
+
+    def test_424(self):
+        """Edição e confirmação de conta a pagar não vazam registro de outra empresa."""
+        with ModFixture() as f:
+            f.finance_rows()
+            self.assertIn("não localizado",f.send("Editar título 7"))
+            f.send("CONFIRMAR EDIÇÃO")
+            self.assertEqual(f.conn.execute("SELECT valor FROM financeiro_titulos WHERE id=7").fetchone()[0],"9999,99")
+
+    def test_425(self):
+        """Recebimento realizado com centavos, pessoa e categoria na mesma entrada."""
+        with ModFixture() as f:
+            f.send("Recebi 125,50 de manutenção, cliente APTAR, categoria Manutenção")
+            d=f.draft()["d"]
+            self.assertEqual((d["tipo"],d["status"],d["valor"],d["descricao"],d["pessoa"]),("receber","pago","125,50","manutenção","APTAR"))
+
+    def test_426(self):
+        """Corrigir o valor a receber por extenso sem mudar a natureza do título."""
+        with ModFixture() as f:
+            before=f.finance("receber")["d"]
+            f.send("Ops, valor um mil e duzentos reais e trinta centavos")
+            d=f.draft()["d"]
+            self.assertEqual((d["tipo"],d["status"],d["valor"]),("receber","aberto","1200,30"))
+            self.assertEqual(d["data"],before["data"])
+
+    def test_427(self):
+        """Consulta complementar de recebidos não mistura débitos pagos."""
+        with ModFixture() as f:
+            f.finance_rows(); f.send("Liste contas a receber")
+            r=f.send("E as pagas?")
+            self.assertIn("RECEITA BETA",r)
+            self.assertNotIn("QUITADO GAMA",r)
+
+    def test_428(self):
+        """Consulta complementar de recebíveis de amanhã mantém o módulo."""
+        with ModFixture() as f:
+            f.finance_rows(); f.send("Liste contas a receber")
+            r=f.send("E as de amanhã?")
+            self.assertIn("RECEITA ALFA",r)
+            self.assertNotIn("ENERGIA BETA",r)
+
+    def test_429(self):
+        """Editar condição de pagamento e documento de recebível oficial sem criar título duplicado."""
+        with ModFixture() as f:
+            f.finance("receber");f.send("CONFIRMAR LANÇAMENTO");f.send("Editar título 1")
+            f.send("Forma pix; documento NF 2026")
+            f.send("CONFIRMAR EDIÇÃO")
+            r=f.conn.execute("SELECT tipo,forma_pagamento,documento,status FROM financeiro_titulos").fetchone()
+            self.assertEqual(tuple(r),("receber","pix","NF 2026","aberto"))
+            self.assertEqual(f.count_table("financeiro_titulos"),1)
+
+    def test_430(self):
+        """Cancelar edição de recebível após alteração proposta."""
+        with ModFixture() as f:
+            f.finance("receber");f.send("CONFIRMAR LANÇAMENTO")
+            before=dict(f.conn.execute("SELECT * FROM financeiro_titulos").fetchone())
+            f.send("Editar título 1");f.send("valor 120");f.send("CANCELAR")
+            self.assertEqual(dict(f.conn.execute("SELECT * FROM financeiro_titulos").fetchone()),before)
+
+    def test_431(self):
+        """Exigir texto inequívoco antes de confirmar edição de recebível."""
+        with ModFixture() as f:
+            f.finance("receber");f.send("CONFIRMAR LANÇAMENTO");f.send("Editar título 1");f.send("valor 170")
+            f.send("Pode continuar")
+            self.assertEqual(f.conn.execute("SELECT valor FROM financeiro_titulos").fetchone()[0],"1.200,45")
+            self.assertIn("CONFIRMAR EDIÇÃO",f.send("Mostrar prévia"))
+
+    def test_432(self):
+        """Alteração de data inválida não bloqueia correção posterior de recebível."""
+        with ModFixture() as f:
+            before=f.finance("receber")["d"]
+            f.send("venc 31/02/2026")
+            self.assertEqual(f.draft()["d"],before)
+            f.send("Vencimento hoje")
+            self.assertEqual(f.draft()["d"]["data"],f.today_s)
+
+    def test_433(self):
+        """Preservar forma de pagamento ao mudar descrição do recebível."""
+        with ModFixture() as f:
+            before=f.finance("receber")["d"]
+            f.send("Corrija descrição para Serviço de revisão")
+            d=f.draft()["d"]
+            self.assertEqual(d["descricao"],"Serviço de revisão")
+            self.assertEqual(d["forma"],before["forma"])
+
+    def test_434(self):
+        """Validação de autorização novamente na confirmação de edição financeira."""
+        with ModFixture() as f:
+            f.finance("receber");f.send("CONFIRMAR LANÇAMENTO");f.send("Editar título 1");f.send("valor 200")
+            f.conn.execute("UPDATE empresas SET modulos_ativos=?",(json.dumps({"assistente_whatsapp":True,"financeiro":False,"orcamentos":True,"clientes":True}),));f.conn.commit()
+            with self.assertRaises(PermissionError):
+                f.send("CONFIRMAR EDIÇÃO")
+            self.assertEqual(f.conn.execute("SELECT valor FROM financeiro_titulos").fetchone()[0],"1.200,45")
+
+    def test_435(self):
+        """Abrir OS com cliente, técnico e previsão em uma única mensagem."""
+        with ModFixture() as f:
+            f.send("Nova OS para CLIENTE ALFA, técnico TECNICO ALFA, previsão amanhã, atividade inspeção")
+            d=f.draft()["d"]
+            self.assertEqual((d["cliente"],d["tecnico"],d["data_previsao"],d["relato_cliente"]),("CLIENTE ALFA","TECNICO ALFA",f.tomorrow,"inspeção"))
+            self.assertTrue(f.draft()["assinatura"])
+
+    def test_436(self):
+        """Remover apenas inspeção visual em cláusula composta da OS."""
+        with ModFixture() as f:
+            f.os_draft();f.send("Relato: Instalação de luminárias com inspeção visual")
+            f.send("Retire apenas a inspeção visual")
+            self.assertEqual(f.draft()["d"]["relato_cliente"],"Instalação de luminárias")
+
+    def test_437(self):
+        """Substituir atividade da OS e preservar diagnóstico e demais dados."""
+        with ModFixture() as f:
+            f.os_draft();f.send("Relato: Instalação de luminárias com inspeção visual; diagnóstico: Circuito desligado")
+            f.send("Substitua a inspeção visual pelo teste de funcionamento")
+            d=f.draft()["d"]
+            self.assertEqual(d["relato_cliente"],"Instalação de luminárias com teste de funcionamento")
+            self.assertEqual(d["diagnostico"],"Circuito desligado")
+
+    def test_438(self):
+        """Acrescentar observação na OS sem contaminar o relato do cliente."""
+        with ModFixture() as f:
+            before=f.os_draft()["d"]
+            f.send("Inclua acesso restrito nas observações")
+            d=f.draft()["d"]
+            self.assertIn("acesso restrito",d["observacoes"])
+            self.assertEqual(d["relato_cliente"],before["relato_cliente"])
+
+    def test_439(self):
+        """Alterar só técnico com comando troque; não editar texto técnico."""
+        with ModFixture() as f:
+            f.os_draft()
+            f.conn.execute("INSERT INTO funcionarios(empresa_id,nome,status,cargo) VALUES(1,'TECNICO DELTA','ativo','Eletricista')");f.conn.commit()
+            before=f.draft()["d"]
+            f.send("Troque o técnico para TECNICO DELTA")
+            self.assertEqual(f.draft()["d"]["tecnico"],"TECNICO DELTA")
+            self.assertEqual(f.draft()["d"]["relato_cliente"],before["relato_cliente"])
+
+    def test_440(self):
+        """Preservar rascunho diante de atividade ambígua e aceitar nova edição."""
+        with ModFixture() as f:
+            f.os_draft();f.send("Relato: Inspeção visual; inspeção visual")
+            before=copy.deepcopy(f.draft())
+            f.send("Remova a inspeção visual")
+            self.assertEqual(f.draft(),before)
+            f.send("Local: Área Delta")
+            self.assertEqual(f.draft()["d"]["local_servico"],"Área Delta")
+
+    def test_441(self):
+        """Editar previsão e relato em OS oficial aberta sem mudar estado ou cliente."""
+        with ModFixture() as f:
+            f.os_rows();before=dict(f.conn.execute("SELECT * FROM ordens_servico WHERE id=1").fetchone())
+            f.send("Editar OS OS-2026-0101");f.send("Previsão hoje; relato: Inspeção e teste")
+            self.assertEqual(dict(f.conn.execute("SELECT * FROM ordens_servico WHERE id=1").fetchone()),before)
+            self.assertIn("atualizado",f.send("CONFIRMAR EDIÇÃO"))
+            r=dict(f.conn.execute("SELECT * FROM ordens_servico WHERE id=1").fetchone())
+            self.assertEqual(r,dict(before,data_previsao=f.today_s,relato_cliente="Inspeção e teste"))
+
+    def test_442(self):
+        """Bloquear edição de OS finalizada e de outra empresa."""
+        with ModFixture() as f:
+            f.os_rows()
+            self.assertIn("encerrada",f.send("Editar OS 2"))
+            self.assertIn("não localizado",f.send("Editar OS 3"))
+            self.assertFalse(f.draft().get("d"))
+
+    def test_443(self):
+        """Consulta de OS finalizadas como complemento de listagem de ordens."""
+        with ModFixture() as f:
+            f.os_rows();f.send("Liste ordens de serviço")
+            r=f.send("E as finalizadas?")
+            self.assertIn("OS-2026-0102",r)
+            self.assertNotIn("OS-2026-0101",r)
+            self.assertNotIn("OS-2026-0900",r)
+
+    def test_444(self):
+        """Suspender edição de OS oficial e retomar sem gravar ou duplicar."""
+        with ModFixture() as f:
+            f.os_rows();f.send("Editar OS 1");f.send("Local: Área A")
+            before=copy.deepcopy(f.draft())
+            f.send("MENU");f.send("Continue de onde parei")
+            self.assertEqual(f.draft(),before)
+            self.assertNotEqual(f.conn.execute("SELECT local_servico FROM ordens_servico WHERE id=1").fetchone()[0],"Área A")
+            f.send("CONFIRMAR EDIÇÃO")
+            self.assertEqual(f.conn.execute("SELECT local_servico FROM ordens_servico WHERE id=1").fetchone()[0],"Área A")
+
+    def test_445(self):
+        """Trocar valor total do gerador sem criar atividade indevida."""
+        with ModFixture() as f:
+            before=f.generator()["d"]
+            f.send("Troque o valor total para 450")
+            d=f.draft()["d"]
+            self.assertEqual(d["preco"],"450")
+            self.assertEqual(d["atividades"],before["atividades"])
+
+    def test_446(self):
+        """Corrigir prazo e pagamento abreviado no gerador."""
+        with ModFixture() as f:
+            before=f.generator()["d"]
+            f.send("Na verdade, prazo de entrega 7 dias e pagto faturado 30 dias")
+            d=f.draft()["d"]
+            self.assertEqual((d["prazo"],d["forma_pagamento"]),("7 dias","faturado 30 dias"))
+            self.assertEqual(d["preco"],before["preco"])
+
+    def test_447(self):
+        """Desfazer mudança de valor do gerador preservando a composição."""
+        with ModFixture() as f:
+            before=f.generator()["d"]
+            f.send("Preço 500")
+            f.send("Desfaça a última alteração do rascunho")
+            self.assertEqual(f.draft()["d"],before)
+
+    def test_448(self):
+        """Negar nova atividade e manter o escopo comercial."""
+        with ModFixture() as f:
+            before=copy.deepcopy(f.generator())
+            f.send("Não inclua a entrega de relatório")
+            self.assertEqual(f.draft(),before)
+
+    def test_449(self):
+        """Preço do gerador com centavos e milhar explícitos."""
+        with ModFixture() as f:
+            f.generator();f.send("valor total 1.500,25")
+            self.assertEqual(f.draft()["d"]["preco"],"1500,25")
+
+    def test_450(self):
+        """Rejeitar alteração negativa e continuar editando validade."""
+        with ModFixture() as f:
+            before=f.generator()["d"]
+            f.send("Preço -100")
+            self.assertEqual(f.draft()["d"],before)
+            f.send("Validade da proposta 30 dias")
+            self.assertEqual(f.draft()["d"]["validade"],"30 dias")
+
+    def test_451(self):
+        """Exclusão comercial não cria ficha de atividade nem compromissos."""
+        with ModFixture() as f:
+            before=f.generator()["d"]
+            f.send("Inclua como exclusão comercial que a pintura não está inclusa")
+            d=f.draft()["d"]
+            self.assertIn("pintura não está inclusa",d["escopo"])
+            self.assertEqual(d["atividades"],before["atividades"])
+
+    def test_452(self):
+        """Perguntar sobre preço e prazo não muda ficha nem gera orçamento."""
+        with ModFixture() as f:
+            before=copy.deepcopy(f.generator())
+            f.send("Se eu mudar o preço, muda o prazo?")
+            self.assertEqual(f.draft(),before)
+            self.assertEqual(f.count(),0)
+
+    def test_453(self):
+        """Consulta de outro módulo preserva integralmente a composição do gerador."""
+        with ModFixture() as f:
+            before=copy.deepcopy(f.generator());f.finance_rows()
+            f.send("Liste contas a pagar");r=f.send("E as vencidas?")
+            self.assertIn("ENERGIA BETA",r)
+            self.assertEqual(f.draft(),before)
+
+    def test_454(self):
+        """Confirmação natural isolada não gera definitivamente orçamento."""
+        with ModFixture() as f:
+            before=copy.deepcopy(f.generator())
+            f.send("Pode seguir")
+            self.assertEqual(f.draft(),before)
+            self.assertEqual(f.count(),0)
+            f.send("GERAR ORÇAMENTO")
+            self.assertEqual(f.count(),1)
+
+
+    def test_455(self):
+        """Editar contato de funcionário sem expor salário ou alterar CPF."""
+        with ModFixture() as f:
+            f.conn.execute("UPDATE funcionarios SET cpf='12345678901',salario_base='2200,00' WHERE empresa_id=1")
+            f.conn.commit()
+            oid=f.conn.execute("SELECT id FROM funcionarios WHERE empresa_id=1").fetchone()[0]
+            before=dict(f.conn.execute("SELECT * FROM funcionarios WHERE id=?",(oid,)).fetchone())
+            r=f.send("Editar funcionário "+str(oid))
+            self.assertNotIn("12345678901",r)
+            self.assertNotIn("2200",r)
+            f.send("E-mail delta@example.invalid");f.send("CONFIRMAR EDIÇÃO")
+            self.assertEqual(dict(f.conn.execute("SELECT * FROM funcionarios WHERE id=?",(oid,)).fetchone()),dict(before,email="delta@example.invalid"))
+
+    def test_456(self):
+        """Editar observações de produto sem alterar preço ou estoque."""
+        with ModFixture() as f:
+            f.conn.execute("INSERT INTO produtos(empresa_id,nome,status,observacoes,preco_venda) VALUES(1,'CABO DELTA','ativo','Bobina','150,00')")
+            f.conn.commit()
+            oid=f.conn.execute("SELECT id FROM produtos WHERE empresa_id=1").fetchone()[0]
+            before=dict(f.conn.execute("SELECT * FROM produtos WHERE id=?",(oid,)).fetchone())
+            f.send("Editar produto "+str(oid));f.send("observação: Bobina identificada");f.send("CONFIRMAR EDIÇÃO")
+            self.assertEqual(dict(f.conn.execute("SELECT * FROM produtos WHERE id=?",(oid,)).fetchone()),dict(before,observacoes="Bobina identificada"))
+
+    def test_457(self):
+        """Editar observações do serviço sem modificar seu preço ou duração."""
+        with ModFixture() as f:
+            f.conn.execute("INSERT INTO servicos(empresa_id,nome,status,observacoes,valor_venda) VALUES(1,'SERVICO DELTA','ativo','Inicial','200,00')")
+            f.conn.commit()
+            oid=f.conn.execute("SELECT id FROM servicos WHERE empresa_id=1").fetchone()[0]
+            before=dict(f.conn.execute("SELECT * FROM servicos WHERE id=?",(oid,)).fetchone())
+            f.send("Editar serviço "+str(oid));f.send("observações: Acesso liberado");f.send("CONFIRMAR EDIÇÃO")
+            self.assertEqual(dict(f.conn.execute("SELECT * FROM servicos WHERE id=?",(oid,)).fetchone()),dict(before,observacoes="Acesso liberado"))
+
+    def test_458(self):
+        """Campos de cliente e técnico de OS oficial protegidos contra mudança sem validação de vínculos."""
+        with ModFixture() as f:
+            f.os_rows();f.send("Editar OS 1");f.send("cliente CLIENTE PRIVADO")
+            self.assertEqual(f.draft()["d"],{})
+            f.send("técnico TECNICO PRIVADO")
+            self.assertEqual(f.draft()["d"],{})
+            f.send("CONFIRMAR EDIÇÃO")
+            self.assertEqual(f.conn.execute("SELECT cliente,tecnico FROM ordens_servico WHERE id=1").fetchone()[:],("CLIENTE ALFA","TECNICO ALFA"))
+
+    def test_459(self):
+        """Extração ambígua por IA não pode substituir dados financeiros já validados."""
+        with ModFixture() as f:
+            before=copy.deepcopy(f.finance()["d"])
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(w,"extrair",return_value=dict(before,valor="9999",pessoa="OUTRA",observacoes="Nota adicional")):
+                f.send("Complemento da ficha")
+            d=f.draft()["d"]
+            self.assertEqual(d["valor"],before["valor"])
+            self.assertEqual(d["pessoa"],before["pessoa"])
+            self.assertEqual(d["observacoes"],"Nota adicional")
+            self.assertEqual(f.count_table("financeiro_titulos"),0)
+
+    def test_460(self):
+        """Confirmação de edição de cadastro exige permissão vigente, inclusive após revogação."""
+        with ModFixture() as f:
+            f.send("Editar cliente 1");f.send("cidade Salvador")
+            f.conn.execute("UPDATE empresas SET modulos_ativos=?",(json.dumps({"assistente_whatsapp":True,"clientes":False,"orcamentos":True}),));f.conn.commit()
+            with self.assertRaises(PermissionError):
+                f.send("CONFIRMAR EDIÇÃO")
+            self.assertNotEqual(f.conn.execute("SELECT cidade FROM clientes WHERE id=1").fetchone()[0],"Salvador")
 
 if __name__=="__main__":
     unittest.main()
