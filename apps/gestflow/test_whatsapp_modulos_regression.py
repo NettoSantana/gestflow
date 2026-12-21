@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-21T15:35:29-03:00
-# Motivo: cobrir edição de atividade individual qualificada relatada na exportação real do WhatsApp.
+# Último recode: 2026-12-21T19:19:57-03:00
+# Motivo: regressões da auditoria real MAIN de 27 interações: título residual e abreviação de atividade.
 import copy
 import json
 import unittest
@@ -1067,6 +1067,38 @@ class AuditoriaReal59(unittest.TestCase):
             self.assertIn("material fornecido pelo cliente",w.norm(d["escopo"]))
             f.send("VOLTAR")
             self.assertEqual(f.draft()["d"],antes)
+            self.assertEqual(f.count(),0)
+
+        with ModFixture() as f:
+            self.gerador_composto_ia_real(f)
+            f.send("Substitua somente a inspeção visual pelo teste de funcionamento. Preserve a limpeza interna e os materiais fornecidos pelo cliente.")
+            antes=copy.deepcopy(f.draft()["d"])
+            f.send("Remova somente o teste de funcionamento.")
+            d=f.draft()["d"]
+            self.assertNotIn("teste de funcionamento",w.norm(d["tipo_servico"]))
+            self.assertNotIn("teste de funcionamento",w.norm(d["escopo"]))
+            self.assertEqual(d["atividades"],[antes["atividades"][0]])
+            f.send("VOLTAR")
+            self.assertEqual(f.draft()["d"],antes)
+            f.send("Retire apenas o teste de funcionamento.")
+            f.send("Inclua como exclusão comercial que a pintura não está inclusa.")
+            f.send("Inclua a entrega de relatório técnico.")
+            antes=copy.deepcopy(f.draft()["d"])
+            resp=f.send("Remova somente a entrega do relatório.")
+            d=f.draft()["d"]
+            self.assertNotIn("ambígua",resp)
+            self.assertNotIn("relatorio",w.norm(d["escopo"]))
+            self.assertIn("pintura nao esta inclusa",w.norm(d["escopo"]))
+            self.assertEqual(d["atividades"],[antes["atividades"][0]])
+            f.send("VOLTAR")
+            self.assertEqual(f.draft()["d"],antes)
+            f.send("Inclua a entrega de relatório fotográfico.")
+            amb=copy.deepcopy(f.draft()["d"])
+            self.assertIn("ambígua",f.send("Remova somente a entrega do relatório."))
+            self.assertEqual(f.draft()["d"],amb)
+            f.send("Remova somente a entrega de relatório técnico.")
+            self.assertEqual([w.norm(x["nome"]) for x in f.draft()["d"]["atividades"]],
+                             ["limpeza interna do painel eletrico","entrega de relatorio fotografico"])
             self.assertEqual(f.count(),0)
 
     def test_gerador_sem_relatorio_inventado(self):

@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_modulos.py
-# Último recode: 2026-12-21T15:35:29-03:00
-# Motivo: editar atividade individual com complemento técnico comprovado no escopo, sem transferir custos.
+# Último recode: 2026-12-21T19:19:57-03:00
+# Motivo: remover atividade abreviada inequívoca e sincronizar o título após remoção seletiva.
 """Interpret only explicit, unambiguous operations. Unknown fields are not filled by guesses."""
 import copy
 import re
@@ -247,6 +247,14 @@ def campos(m, texto, antes, hoje):
             else:
                 antigo = alvos[0]
                 orig, normal = texto_normal(atual)
+                # Uma referência abreviada só pode representar a ficha completa se
+                # for prefixo inequívoco e o nome integral estiver confirmado no escopo.
+                nome_canonico = re.sub(r"\b(?:do|da)\b", "de", norm(antigo.get("nome", "")))
+                abreviado = re.fullmatch(re.escape(alvo)+r"\s+([a-z]+(?: [a-z]+)?)", nome_canonico)
+                if len(alvo.split()) >= 2 and abreviado and not re.search(r"\b(?:e|ou|com|sem|de|do|da|dos|das|em|para|por)\b", abreviado.group(1)):
+                    completo_pat = re.escape(nome_canonico).replace(r"\ de\ ", r"\ (?:de|do|da)\ ")
+                    if len(re.findall(r"(?<!\w)"+completo_pat+r"(?!\w)", normal)) == 1:
+                        alvo = nome_canonico
                 alvo_pat = re.escape(alvo).replace(r"\ de\ ", r"\ (?:de|do|da)\ ")
                 ocorrencias = list(re.finditer(r"(?<!\w)"+alvo_pat+r"(?!\w)", normal))
                 nome_original, nome_normal = texto_normal(str(antigo.get("nome", "")))
@@ -340,12 +348,12 @@ def campos(m, texto, antes, hoje):
                             d["tipo_servico"] = titulo[trecho_titulo.start(1):trecho_titulo.end(1)].strip(" ,.")
                     else:
                         atividades.remove(antigo)
-                        if complemento_individual:
-                            titulo, titulo_norm = texto_normal(str(d.get("tipo_servico") or ""))
-                            trecho_titulo = re.fullmatch(r"(.+?)\s*[, ]+?(?:e|com)\s+"+alvo_pat+
-                                r"(?:\s+"+re.escape(norm(complemento_individual))+r")?", titulo_norm)
-                            if trecho_titulo:
-                                d["tipo_servico"] = titulo[trecho_titulo.start(1):trecho_titulo.end(1)].strip(" ,.")
+                        titulo, titulo_norm = texto_normal(str(d.get("tipo_servico") or ""))
+                        complemento_pat = (r"(?:\s+"+re.escape(norm(complemento_individual))+r")?") if complemento_individual else ""
+                        trecho_titulo = re.fullmatch(r"(.+?)\s*[, ]+?(?:e|com)\s+"+alvo_pat+
+                            complemento_pat, titulo_norm)
+                        if trecho_titulo:
+                            d["tipo_servico"] = titulo[trecho_titulo.start(1):trecho_titulo.end(1)].strip(" ,.")
                     d["escopo"] = orig.strip()
                 return d
         # An item must be associated with exactly one activity. No implicit prices.
