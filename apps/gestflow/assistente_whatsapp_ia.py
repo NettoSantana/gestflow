@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-21 13:21:38 (America/Bahia)
-# Motivo: Edição de orçamento oficial aberto com prévia e confirmação; roteamento de áudio e consultas financeiras.
+# Último recode: 2026-12-21T13:28:10-03:00
+# Motivo: Edição oficial, roteamento de voz/consultas e regressões isoladas disponibilizadas ao NETTAUDIT DEV.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -2376,6 +2376,48 @@ def provar_operacao_dev(a, caso, passos=None):
                 transacao.reset(token)
 
 
+_REGRESSOES_REAIS_DEV = {376: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_financeiro_como_esta', 377: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_cadastros_genericos', 378: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_gerador_natural_edicao', 379: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_audio_escopo_ativo', 380: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_pergunta_nao_confirmada', 381: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_confirmada', 382: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_cancelar', 383: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_versao', 384: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_protegida'}
+
+def provar_regressao_real_dev(caso):
+    """Allowlisted local assertions on a freshly initialized database, no user data."""
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    nome = _REGRESSOES_REAIS_DEV[caso]
+    if os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() != "dev":
+        raise PermissionError("regressão exige DEV")
+    with TemporaryDirectory(prefix="nettaudit-real21-") as tmp:
+        pasta = Path(tmp)
+        for arquivo in Path(__file__).resolve().parent.glob("*.py"):
+            shutil.copyfile(arquivo, pasta / arquivo.name)
+        env = {k:v for k,v in os.environ.items() if k in ("PATH","LANG","LC_ALL","SYSTEMROOT","WINDIR","TMP","TEMP")}
+        env.update(ENV="DEV",RAILWAY_ENVIRONMENT_NAME="dev",PYTHONUTF8="1",
+                   TWILIO_ACCOUNT_SID="ficticio",TWILIO_AUTH_TOKEN="ficticio",
+                   TWILIO_WHATSAPP_FROM="whatsapp:+5500000000000",
+                   GESTFLOW_SESSION_SECRET="isolated-test-0000000000000000000000000000",
+                   META_APP_SECRET="ficticio",WHATSAPP_ACCESS_TOKEN="ficticio",
+                   WHATSAPP_PHONE_NUMBER_ID="000",WHATSAPP_WABA_ID="000")
+        script = ("import json,unittest,sys; r=unittest.TestResult(); "
+                  "unittest.defaultTestLoader.loadTestsFromName(sys.argv[1]).run(r); "
+                  "print(json.dumps(dict(tests=r.testsRun,failures=len(r.failures),errors=len(r.errors),"
+                  "skipped=len(r.skipped),passed=r.wasSuccessful()))); "
+                  "sys.exit(0 if r.wasSuccessful() and r.testsRun==1 and not r.skipped else 1)")
+        try:
+            run = subprocess.run([sys.executable,"-c",script,nome],cwd=pasta,env=env,
+                                 capture_output=True,text=True,encoding="utf-8",timeout=25)
+            result = json.loads(run.stdout.strip().splitlines()[-1])
+            ok = run.returncode == 0 and result == dict(tests=1,failures=0,errors=0,skipped=0,passed=True)
+        except (OSError,ValueError,IndexError,subprocess.TimeoutExpired):
+            result,ok = dict(tests=0,failures=0,errors=1,skipped=0,passed=False),False
+        proof = dict(case=caso,scope="isolated_dev_regression",external_send=False,test_id=nome,
+                     result=result,passed=ok)
+        return dict(answer="Regressão executada em banco fictício: "+("aprovada" if ok else "reprovada"),
+                    operational_proof=proof,transport="simulated",
+                    commit=os.getenv("RAILWAY_GIT_COMMIT_SHA","")),200
+
+
 def simular(a, request):
     import hmac
     import sqlite3
@@ -2401,6 +2443,10 @@ def simular(a, request):
         return {"error": "invalid_body"}, 400
     if "operational_case" in body:
         caso_operacional = body["operational_case"]
+        if type(caso_operacional) is int and caso_operacional in _REGRESSOES_REAIS_DEV:
+            if not copia or not dev or "security_case" in body:
+                return {"error":"dev_fixture_required"},403
+            return provar_regressao_real_dev(caso_operacional)
         if type(caso_operacional) is int and caso_operacional == 375:
             if not copia or not dev or "security_case" in body:
                 return {"error": "dev_fixture_required"}, 403
