@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_modulos.py
-# Último recode: 2026-12-21T19:44:57-03:00
-# Motivo: Interpretação contextual, dados fora de ordem, edição seletiva e proteção dos campos.
+# Último recode: 2026-12-21T20:16:17-03:00
+# Motivo: Corrigir roteamento, busca nominal, expressão de campo, prazo de OS e edição de atividade após homologação real.
 """Interpret only explicit, unambiguous operations. Unknown fields are not filled by guesses."""
 import copy
 import re
@@ -24,13 +24,22 @@ def texto_normal(s):
     return s, "".join(unicodedata.normalize("NFKD", ch)[0].lower() for ch in s)
 
 
-def data(s, hoje):
+def data(s, hoje, feriados=()):
     t = norm(s).strip(". ")
     if t in ("hoje", "amanha", "ontem"):
         return (hoje + timedelta(days={"hoje": 0, "amanha": 1, "ontem": -1}[t])).isoformat()
-    m = re.fullmatch(r"(?:daqui a |em )?(\d{1,3}) dias?", t)
+    m = re.fullmatch(r"(?:daqui a |em )?(\d{1,3}) dias?( util| uteis| corridos?)?", t)
     if m:
-        return (hoje + timedelta(days=int(m[1]))).isoformat()
+        restante = int(m[1])
+        if m[2] and m[2].strip().startswith("ut"):
+            dias_folga = {str(x).strip()[:10] for x in feriados}
+            dia = hoje
+            while restante:
+                dia += timedelta(days=1)
+                if dia.weekday() < 5 and dia.isoformat() not in dias_folga:
+                    restante -= 1
+            return dia.isoformat()
+        return (hoje + timedelta(days=restante)).isoformat()
     m = re.fullmatch(r"(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", t)
     if m:
         return date(int(m[3] or hoje.year), int(m[2]), int(m[1])).isoformat()
@@ -68,15 +77,15 @@ def periodo(t, hoje):
 def consulta(c, t, m):
     if re.search(r"\b(?:orcamentos?|propostas?)\b", t) and not re.search(r"\bgerador\b", t):
         return None
-    if re.match(r"^(?:nao|se|e se|caso|quero (?:criar|cadastrar|alterar)|nova|novo|criar|crie|cadastre|cadastrar|lancar|registre|inclua|incluir|baixar|baixa|paguei|recebi|gastei|iniciar|finalizar|execucao|pdf|foto)\b", t):
+    if re.match(r"^(?:nao|se|e se|caso|quero (?:criar|cadastrar|alterar|lancar|registrar|incluir)|nova|novo|criar|crie|cadastre|cadastrar|lancar|registre|inclua|incluir|baixar|baixa|paguei|recebi|gastei|iniciar|finalizar|execucao|pdf|foto)\b", t):
         return None
-    leitura = re.search(r"\b(?:como|lista|listar|liste|mostrar|mostre|ver|consult\w*|busc\w*|quant\w*|qto|total|soma\w*|saldo|qual|quais|detalh\w*|temos|tenho|existe\w*|ultimo\w*|minhas|meus)\b", t)
+    leitura = re.search(r"\b(?:como|lista|listar|liste|mostrar|mostre|ver|consult\w*|busc\w*|procur\w*|quant\w*|qto|total|soma\w*|saldo|qual|quais|detalh\w*|temos|tenho|existe\w*|ultimo\w*|minhas|meus)\b", t)
     if re.search(r"\b(?:a pagar|a receber|titulos?|financeiro|recebimentos?|despesas?)\b", t) and (
             leitura or re.fullmatch(r"(?:e |agora |e agora )?(?:as |os |minhas |meus )?(?:contas|titulos)?\s*a (?:pagar|receber)", t) or re.search(r"\b(?:vencid\w*|em atraso|em aberto)\b", t)):
         return financeiro.consulta(c, t)
     if (re.search(r"\bord(?:em|ens) de servico\b|\bos(?:-\d|\s+(?:#?\d|da |do |de |para |abert|finaliz|cancel|em andamento|tecnico|hoje|amanha|venc|neste|no mes))", t) or re.search(r"\b(?:listar|liste|mostrar|mostre|consultar|ver|minhas|quantas) (?:as )?os$",t)) and leitura:
         return ordem.consulta(c, t)
-    if leitura and re.search(r"\b(?:clientes?|fornecedores?|funcionarios?|produtos?|servicos?|cadastros?)\b", t):
+    if (leitura or re.match(r"^(?:clientes?|fornecedores?|funcionarios?|produtos?|servicos?)\s+(?:chamad[oa]s?|nome|codigo|id)\b",t)) and re.search(r"\b(?:clientes?|fornecedores?|funcionarios?|produtos?|servicos?|cadastros?)\b", t):
         # A reference to a technical service is not a catalogue query unless the
         # caller explicitly asks for the catalogue or the draft is not in progress.
         if m in ("os", "gerador", "lancamento") and not re.search(r"\b(?:cadastrados?|cadastradas?|cadastros?)\b", t):
@@ -121,6 +130,7 @@ ALIAS = {
         "cliente": "cliente", "tecnico": "tecnico", "responsavel tecnico": "tecnico",
         "previsao": "data_previsao", "data prevista": "data_previsao", "data": "data_previsao",
         "data de realizacao": "data_previsao", "agendamento": "data_previsao", "quando": "data_previsao",
+        "prazo": "data_previsao", "prazo de entrega": "data_previsao",
         "data de entrega": "data_previsao", "escopo": "relato_cliente", "descricao do servico": "relato_cliente",
         "relato do cliente": "relato_cliente", "local do servico": "local_servico", "observacao": "observacoes",
         "hora": "hora_entrada", "horario": "hora_entrada", "atividade": "relato_cliente",
@@ -166,7 +176,7 @@ def identificar(t):
     t = introducao(t)
     if re.search(r"\b(?:gerador|orcamentista|composicao de custos|calcul\w* (?:um )?orcamento|simul\w* (?:um )?orcamento)\b", t):
         return "gerador"
-    if re.match(r"^(?:financeiro|novo financeiro|nova despesa|novo recebimento|nova conta a (?:pagar|receber)|(?:lanc\w*|registr\w*|cri\w*|inclu\w*) (?:uma? )?(?:conta a (?:pagar|receber)|despesa|recebimento)|paguei|gastei|recebi)\b", t):
+    if re.match(r"^(?:financeiro|novo financeiro|nova despesa|novo recebimento|nova conta a (?:pagar|receber)|(?:lanc\w*|registr\w*|cri\w*|inclu\w*) (?:uma? )?(?:nov[oa] )?(?:conta a (?:pagar|receber)|despesa|recebimento)|paguei|gastei|recebi)\b", t):
         return "lancamento"
     if re.search(r"\b(?:cadastro|cadastros|cadastrar|cadastre|cadastra|nov[oa] (?:cliente|fornecedor|produto|funcionario|servico))\b", t):
         return "cadastro"
@@ -265,7 +275,7 @@ def editar_texto(m, raw, d):
     return d
 
 
-def campos(m, texto, antes, hoje):
+def campos(m, texto, antes, hoje, feriados=()):
     """Partial patch, retaining supplied original text, or None if ambiguous."""
     d = copy.deepcopy(antes)
     raw, t = texto_normal(introducao(texto))
@@ -286,7 +296,7 @@ def campos(m, texto, antes, hoje):
             raw = raw[tipo.end():].strip(" ,:;")
             raw, t = texto_normal(raw)
     if m == "lancamento":
-        op = re.match(r"^(?:(?:nova|novo|lan[cç]ar|registre|registrar|criar|crie|incluir) (?:uma? )?)?(conta a pagar|conta a receber|despesa|recebimento|paguei|gastei|recebi)\b", t)
+        op = re.match(r"^(?:(?:nova|novo|lan[cç]ar|registre|registrar|criar|crie|incluir) (?:uma? )?(?:nov[oa] )?)?(conta a pagar|conta a receber|despesa|recebimento|paguei|gastei|recebi)\b", t)
         if op:
             tipo, status = ("receber" if op[1] in ("conta a receber", "recebimento", "recebi") else "pagar",
                             "aberto" if op[1].startswith("conta") else "pago")
@@ -395,7 +405,12 @@ def campos(m, texto, antes, hoje):
                                                re.escape(equipamento)+r"(?!\w)", clausula)
                                      and re.search(r"(?<!\w)"+alvo_pat+r"(?!\w)", clausula)
                                      for clausula in re.split(r"[.;!?\n]",normal))
-                    if not comprovado or len(ocorrencias) != 1:
+                    # IA pode rotular a ficha isolada com um complemento genérico
+                    # ("das instalações") que não individualiza outro equipamento.
+                    generico = equipamento in ("instalacoes", "instalacao") and any(
+                        re.search(r"\binstalacao\b", clausula) and re.search(r"\b(?:e|com)\s+"+alvo_pat+r"(?!\w)", clausula)
+                        for clausula in re.split(r"[.;!?\n]",normal))
+                    if (not comprovado and not generico) or len(ocorrencias) != 1:
                         raise ValueError("qualificador de atividade ambíguo")
                     complemento_individual = complemento
                 if not complemento_individual and not re.fullmatch(alvo_pat, nome_normal):
@@ -550,7 +565,7 @@ def campos(m, texto, antes, hoje):
         if edicao is not None:
             return edicao
     labels = "|".join(sorted(map(re.escape, aliases), key=len, reverse=True))
-    pat = re.compile(rf"(?:^|[;\n]+\s*|,\s*|\s+e\s+|\s+com\s+){EDIT}({labels})\b(?:\s*:\s*|\s+(?:(?:para|pra|de|em|por|eh)\s+)?)(?=\S)")
+    pat = re.compile(rf"(?:^|[;\n]+\s*|,\s*|\s+e\s+|\s+com\s+){EDIT}({labels})\b(?:\s*:\s*|\s+(?:(?:para|pra|de|em|por|eh|e)\s+)?)(?=\S)")
     matches = list(pat.finditer(t))
     if prefixo_nome and (not matches or matches[0].start() > 0):
         prefixo = raw[:matches[0].start() if matches else len(raw)].strip(" ,.;!")
@@ -571,8 +586,10 @@ def campos(m, texto, antes, hoje):
                 raise ValueError(k)
             if m == "cadastro" and d.get("tipo") and k not in cadastro.CAMPOS[d["tipo"]].split():
                 raise ValueError(k)
+            if m == "cadastro" and k == "cidade":
+                v = re.sub(r",\s*(?:UF|estado)\s*[: ]\s*[A-Z]{2}$", "", v, flags=re.I).strip(" ,")
             if k in ("data", "data_previsao"):
-                v = data(v, hoje)
+                v = data(v, hoje, feriados)
             elif k == "hora_entrada":
                 h = re.fullmatch(r"(\d{1,2})(?:h|:)(\d{2})?", norm(v))
                 if not h or int(h[1]) > 23 or int(h[2] or 0) > 59:
@@ -598,7 +615,7 @@ def campos(m, texto, antes, hoje):
     if m=="os" and d.get("cliente") and d.get("tecnico") and raw and not re.match(r"^(?:alter|mud|corrig|remov|retir|inclu|confirm|aprov|cancel|menu|voltar|continuar|previa|listar|consult|bom|boa)\b",t):
         if not d.get("data_previsao"):
             try:
-                d["data_previsao"]=data(raw,hoje)
+                d["data_previsao"]=data(raw,hoje,feriados)
                 return d
             except ValueError:
                 pass

@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_cadastros.py
-# Último recode: 2026-12-21 13:20:06 (America/Bahia)
-# Motivo: Reconhecer consultas genéricas ao catálogo e resolver cadastros por nome quando houver um único tipo autorizado.
+# Último recode: 2026-12-21T20:16:17-03:00
+# Motivo: Reconhecer buscas nominais genéricas sem adivinhar tipo nem ultrapassar permissões.
 
 import re
 
@@ -91,7 +91,8 @@ def consulta(c, t):
              "servico": r"servicos?", "funcionario": r"funcionarios?"}
     selecionados = [k for k,v in tipos.items() if re.search(r"\b(?:"+v+r")\b", t)]
     if not selecionados:
-        generico = re.search(r"\bcadastros? (?:de |da |do )(.+)$", t)
+        generico = (re.search(r"\bcadastros? (?:de |da |do )(.+)$", t)
+                    or re.search(r"\b(?:empresa|pessoa)\s+(.+?)\s+(?:nos?|nas?) (?:meus? |minhas? )?cadastros?\b", t))
         if generico:
             nome = generico[1].strip(" .?!")
             resultados = []

@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-21T19:44:57-03:00
-# Motivo: Edição oficial segura de cadastros, títulos e OS; retomada, confirmação e contexto de leitura separado do rascunho.
+# Último recode: 2026-12-21T20:16:17-03:00
+# Motivo: Passar calendário de folgas da empresa para previsão em dias úteis de OS.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1197,7 +1197,7 @@ class Contexto:
                 base.update(tipo=atual["tipo"],status=atual["status"])
             base.update(alteracoes)
             try:
-                novo=modulos.campos(parser,texto,base,self.a.hoje_empresa())
+                novo=modulos.campos(parser,texto,base,self.a.hoje_empresa(), self.a.lista_configuracao_modulo("agendamentos","feriados_folgas",self.eid) if parser == "os" else ())
                 if novo is None:
                     raise ValueError("campo")
                 delta={k:v for k,v in novo.items() if v!=base.get(k)}
@@ -1427,7 +1427,7 @@ class Contexto:
                         self.salvar({"m":alvo})
                         return AJUDA[alvo],None
                     try:
-                        novos = modulos.campos(alvo,texto,{},a.hoje_empresa())
+                        novos = modulos.campos(alvo,texto,{},a.hoje_empresa(), a.lista_configuracao_modulo("agendamentos","feriados_folgas",self.eid) if alvo == "os" else ())
                     except ValueError:
                         return "Confira os dados informados. Nenhum registro foi criado.",None
                     if novos is not None:
@@ -1449,7 +1449,7 @@ class Contexto:
                     return "Use texto para confirmar, cancelar ou escolher opções numéricas.",None
                 if not (m == "os" and (t.isdigit() or self.info.get("tecnicos_opcoes") and any(norm(x)==t for x in self.info["tecnicos_opcoes"]))):
                     try:
-                        novos = modulos.campos(m,texto,d,a.hoje_empresa())
+                        novos = modulos.campos(m,texto,d,a.hoje_empresa(), a.lista_configuracao_modulo("agendamentos","feriados_folgas",self.eid) if m == "os" else ())
                     except ValueError:
                         return "Alteração ambígua ou inválida. Seu rascunho foi preservado. Informe o campo e o valor exatos.",None
                     if novos is not None:
@@ -2609,6 +2609,7 @@ _REGRESSOES_REAIS_DEV = {376: 'test_whatsapp_modulos_regression.AuditoriaReal21.
 _REGRESSOES_REAIS_DEV.update({385: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_financeiro_continuacao', 386: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_escopo_cliente_sem_comando', 387: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_escopo_completo_gerar', 388: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_gerador_composto_substituir', 389: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_gerador_composto_remover_desfazer', 390: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_gerador_sem_relatorio_inventado', 391: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_pdf_reenvio_natural', 392: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_pdf_isolamento_e_permissao', 393: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_pdf_fila_retentativa', 394: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_status_cancelado'})
 
 _REGRESSOES_REAIS_DEV.update({i: f"test_whatsapp_modulos_regression.ExtensaoModulos.test_{i}" for i in range(395,461)})
+_REGRESSOES_REAIS_DEV.update({461: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_os_em_aberto', 462: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_busca_cadastro_nominal', 463: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_cidade_sem_copula_ou_uf', 464: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_gerador_qualificador_generico', 465: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_prazo_os_dias_uteis', 466: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_lancar_conta_natural'})
 
 def provar_regressao_real_dev(caso):
     """Allowlisted local assertions on a freshly initialized database, no user data."""

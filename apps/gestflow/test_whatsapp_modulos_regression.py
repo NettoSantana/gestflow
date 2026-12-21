@@ -1,10 +1,10 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-21T19:44:57-03:00
-# Motivo: 66 testes independentes de linguagem natural e segurança em todos os módulos.
+# Último recode: 2026-12-21T20:16:17-03:00
+# Motivo: Preservar os 66 testes de módulos e incorporar as regressões observadas no WhatsApp MAIN.
 import copy
 import json
 import unittest
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 
 import assistente_modulos as mod
@@ -1795,6 +1795,75 @@ class ExtensaoModulos(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 f.send("CONFIRMAR EDIÇÃO")
             self.assertNotEqual(f.conn.execute("SELECT cidade FROM clientes WHERE id=1").fetchone()[0],"Salvador")
+
+
+class AuditoriaReal33(unittest.TestCase):
+    """Regressões da rodada real de 21/12, isoladas de produção."""
+    def test_real_os_em_aberto(self):
+        with ModFixture() as f:
+            f.os_rows()
+            f.conn.execute("INSERT INTO ordens_servico(empresa_id,numero,cliente,status) VALUES(1,'OS-2026-0103','CLIENTE ALFA','andamento')")
+            f.conn.execute("INSERT INTO ordens_servico(empresa_id,numero,cliente,status) VALUES(1,'OS-2026-0104','CLIENTE ALFA','cancelada')")
+            res=f.send("Liste as ordens de serviço em aberto.")
+            self.assertIn("OS-2026-0101",res)
+            self.assertIn("OS-2026-0103",res)
+            for ref in ("OS-2026-0102","OS-2026-0104","OS-2026-0900"):
+                self.assertNotIn(ref,res)
+            self.assertIn("OS-2026-0102",f.send("E só as finalizadas?"))
+
+    def test_real_busca_cadastro_nominal(self):
+        with ModFixture() as f:
+            f.conn.execute("UPDATE clientes SET nome='DELTA INDUSTRIAL' WHERE empresa_id=1")
+            self.assertIn("DELTA INDUSTRIAL",f.send("Procure a empresa DELTA nos meus cadastros."))
+            self.assertIn("DELTA INDUSTRIAL",f.send("Clientes chamados DELTA."))
+            self.assertNotIn("DELTA INDUSTRIAL",f.send("Clientes chamados PRIVADO."))
+
+    def test_real_cidade_sem_copula_ou_uf(self):
+        with ModFixture() as f:
+            f.send("Quero cadastrar um novo cliente.")
+            f.send("Nome TESTE FICTICIO, cidade Salvador, UF BA.")
+            self.assertEqual(f.draft()["d"]["cidade"],"Salvador")
+            f.send("Na verdade, a cidade é Camaçari.")
+            self.assertEqual(f.draft()["d"]["cidade"],"Camaçari")
+            self.assertEqual(f.draft()["d"]["nome"],"TESTE FICTICIO")
+            self.assertEqual(f.count_table("clientes"),1)
+
+    def test_real_gerador_qualificador_generico(self):
+        with ModFixture() as f:
+            f.send("Gerador de orçamentos")
+            f.send("cliente CLIENTE ALFA; serviço: luminárias; escopo: Instalação de cinco luminárias industriais, com inspeção visual. Materiais fornecidos pelo cliente.")
+            f.send("Inclua atividade: Instalação das luminárias industriais")
+            f.send("Inclua atividade: Inspeção visual das instalações")
+            antes=copy.deepcopy(f.draft()["d"])
+            res=f.send("Substitua apenas a inspeção visual pelo teste de funcionamento.")
+            d=f.draft()["d"]
+            self.assertEqual([w.norm(x["nome"]) for x in d["atividades"]],["instalacao das luminarias industriais","teste de funcionamento"],res)
+            self.assertEqual(d["atividades"][0],antes["atividades"][0])
+            self.assertIn("materiais fornecidos pelo cliente",w.norm(d["escopo"]))
+            self.assertNotIn("inspecao visual",w.norm(d["escopo"]))
+            f.send("VOLTAR")
+            self.assertEqual(f.draft()["d"],antes)
+            self.assertEqual(f.count(),0)
+
+    def test_real_prazo_os_dias_uteis(self):
+        with ModFixture() as f:
+            f.send("Nova OS")
+            f.send("cliente CLIENTE ALFA; serviço: Limpeza do painel")
+            with patch.object(a,"lista_configuracao_modulo",return_value=["2026-12-25"]), patch.object(a,"hoje_empresa",return_value=date(2026,12,21)):
+                f.send("Prazo de 5 dias úteis e técnico TECNICO ALFA.")
+            self.assertEqual(f.draft()["d"]["data_previsao"],"2026-12-29")
+            self.assertEqual(f.draft()["d"]["tecnico"],"TECNICO ALFA")
+            self.assertEqual(f.count_table("ordens_servico"),0)
+
+    def test_real_lancar_conta_natural(self):
+        with ModFixture() as f:
+            res=f.send("Quero lançar uma nova conta a pagar.")
+            self.assertIn("Informe descricao",res)
+            self.assertEqual(f.draft()["d"]["tipo"],"pagar")
+            f.send("Descrição TESTE FICTICIO, valor 4200,50, vencimento 30/12/2026.")
+            d=f.draft()["d"]
+            self.assertEqual((d["descricao"],d["valor"],d["data"]),("TESTE FICTICIO","4200,50","2026-12-30"))
+            self.assertEqual(f.count_table("financeiro_titulos"),0)
 
 if __name__=="__main__":
     unittest.main()

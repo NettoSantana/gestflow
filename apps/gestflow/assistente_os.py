@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_os.py
-# Último recode: 2026-12-19 19:56 (America/Bahia)
-# Motivo: Consulta contextual, validação de técnico/previsão/serviço e envio do PDF pela fila.
+# Último recode: 2026-12-21T20:16:17-03:00
+# Motivo: Filtrar OS em aberto pelos status não concluídos e não cancelados da empresa.
 
 import io, re
 from datetime import date, time
@@ -185,6 +185,8 @@ def consulta(c, t):
     estados = c.a.listar_status_operacional_configurados("ordens_servico")
     codigos = {norm(str(e["codigo"]).replace("_"," ")): e["codigo"] for e in estados}
     codigos.update({norm(e["nome"]): e["codigo"] for e in estados})
+    em_aberto = bool(re.search(r"\bem aberto\b", t))
+    abertos = {str(e["codigo"]) for e in estados if not e.get("final") and not re.search(r"cancel|finaliz|conclu", norm(str(e["codigo"])+" "+str(e["nome"])))}
     status = next((v for k,v in sorted(codigos.items(),key=lambda x:len(x[0]),reverse=True) if re.search(r"\b"+re.escape(k)+r"(?:s)?\b",t)), "")
     if not status:
         aliases = {"aberta":"aberto", "abertas":"aberto", "finalizada":"finalizado", "finalizadas":"finalizado",
@@ -202,7 +204,7 @@ def consulta(c, t):
         rows=[r for r in rows if ref in (str(r["id"]), norm(r["numero"]))]
     tecnico = re.search(r"\btecnico (.+?)(?=\s+(?:hoje|amanha|neste|no mes|na semana)|$)",t)
     encontrados=[r for r in rows if (not cliente or cliente in norm(r["cliente"] or ""))
-                 and (not status or str(r["status"]) == status)
+                 and (str(r["status"]) in abertos if em_aberto else not status or str(r["status"]) == status)
                  and (not tecnico or tecnico[1] in norm(r["tecnico"] or ""))
                  and (inicio=="0000-00-00" and fim=="9999-12-31" or inicio <= str(r["data_abertura"] if "abertura" in t else r["data_previsao"] or "") <= fim)]
     if not encontrados:
