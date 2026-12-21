@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_modulos.py
-# Último recode: 2026-12-21T15:24:41-03:00
-# Motivo: permitir edição composta com qualificador técnico compartilhado comprovado no escopo, sem redistribuir custos.
+# Último recode: 2026-12-21T15:35:29-03:00
+# Motivo: editar atividade individual com complemento técnico comprovado no escopo, sem transferir custos.
 """Interpret only explicit, unambiguous operations. Unknown fields are not filled by guesses."""
 import copy
 import re
@@ -251,7 +251,21 @@ def campos(m, texto, antes, hoje):
                 ocorrencias = list(re.finditer(r"(?<!\w)"+alvo_pat+r"(?!\w)", normal))
                 nome_original, nome_normal = texto_normal(str(antigo.get("nome", "")))
                 composto = None
-                if not re.fullmatch(alvo_pat, nome_normal):
+                complemento_individual = ""
+                individual = re.fullmatch(alvo_pat+r"\s+((?:de|do|da|dos|das)\s+[^,.;!?]+)", nome_normal)
+                if individual and not re.search(r"\b(?:e|com)\b", individual.group(1)):
+                    complemento = nome_original[individual.start(1):individual.end(1)]
+                    equipamento = re.sub(r"^(?:de|do|da|dos|das)\s+", "", norm(complemento))
+                    # O objeto deve estar na mesma cláusula técnica da atividade solicitada.
+                    # Uma ficha produzida pela IA, isoladamente, não comprova o objeto.
+                    comprovado = any(re.search(r"(?<!\w)(?:de|do|da|dos|das)(?:\s+(?:um|uma|uns|umas))?\s+"+
+                                               re.escape(equipamento)+r"(?!\w)", clausula)
+                                     and re.search(r"(?<!\w)"+alvo_pat+r"(?!\w)", clausula)
+                                     for clausula in re.split(r"[.;!?\n]",normal))
+                    if not comprovado or len(ocorrencias) != 1:
+                        raise ValueError("qualificador de atividade ambíguo")
+                    complemento_individual = complemento
+                if not complemento_individual and not re.fullmatch(alvo_pat, nome_normal):
                     # Only split an explicit conjunction. Never discard costs for the retained activity.
                     sufixo = re.fullmatch(r"(.+?)\s*[, ]+?(?:e|com)\s+"+alvo_pat+
                                           r"(?:\s+((?:de|do|da|dos|das)\s+[^,.;!?]+))?", nome_normal)
@@ -301,11 +315,15 @@ def campos(m, texto, antes, hoje):
                         d["escopo"] = inserir(novo_nome)
                 else:
                     # Remove only the activity's own clause or an entire standalone line.
+                    if complemento_individual:
+                        # Inclua o complemento na remoção apenas quando ele estiver escrito junto ao alvo.
+                        ocorrencias = list(re.finditer(r"(?<!\w)"+alvo_pat+
+                            r"(?:\s+"+re.escape(norm(complemento_individual))+r")?(?!\w)", normal))
                     for achado in reversed(ocorrencias):
                         ini = max(orig.rfind("\n",0,achado.start()),orig.rfind(".",0,achado.start()))+1
                         fim = min([x for x in (orig.find("\n",achado.end()),orig.find(".",achado.end())) if x>=0] or [len(orig)])
                         linha = orig[ini:fim]
-                        if re.sub(r"\b(?:do|da)\b","de",norm(linha).strip(" -•:")) == alvo:
+                        if re.sub(r"\b(?:do|da)\b","de",norm(linha).strip(" -•:")) in (alvo, re.sub(r"\b(?:do|da)\b","de",norm(nome_original)) if complemento_individual else alvo):
                             orig = orig[:ini] + orig[min(fim+1,len(orig)):]
                         elif re.search(r"(?i)(?:,\s*|\s+)(?:e|com)\s+$", orig[ini:achado.start()]) and not orig[achado.end():fim].strip():
                             inicio = ini + re.search(r"(?i)(?:,\s*|\s+)(?:e|com)\s+$",orig[ini:achado.start()]).start()
@@ -322,6 +340,12 @@ def campos(m, texto, antes, hoje):
                             d["tipo_servico"] = titulo[trecho_titulo.start(1):trecho_titulo.end(1)].strip(" ,.")
                     else:
                         atividades.remove(antigo)
+                        if complemento_individual:
+                            titulo, titulo_norm = texto_normal(str(d.get("tipo_servico") or ""))
+                            trecho_titulo = re.fullmatch(r"(.+?)\s*[, ]+?(?:e|com)\s+"+alvo_pat+
+                                r"(?:\s+"+re.escape(norm(complemento_individual))+r")?", titulo_norm)
+                            if trecho_titulo:
+                                d["tipo_servico"] = titulo[trecho_titulo.start(1):trecho_titulo.end(1)].strip(" ,.")
                     d["escopo"] = orig.strip()
                 return d
         # An item must be associated with exactly one activity. No implicit prices.

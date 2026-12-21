@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-21T15:24:14-03:00
-# Motivo: reproduzir forma composta gerada pela IA na auditoria real de 45 interações, com qualificador técnico final e custo preservado.
+# Último recode: 2026-12-21T15:35:29-03:00
+# Motivo: cobrir edição de atividade individual qualificada relatada na exportação real do WhatsApp.
 import copy
 import json
 import unittest
@@ -968,12 +968,16 @@ class AuditoriaReal59(unittest.TestCase):
         self.assertEqual(d["atividades"][0]["mao"][0]["custo_unitario"],100.0)
         return copy.deepcopy(d)
 
-    def gerador_composto_ia_real(self,f,qualificador="do painel elétrico"):
+    def gerador_composto_ia_real(self,f,qualificador="do painel elétrico",separado=False):
         f.send("Gerador")
         msg="TESTE HOMOLOGACAO GESTFLOW. Cliente CLIENTE ALFA. Limpeza interna de um painel elétrico, com inspeção visual. Material fornecido pelo cliente. Um eletricista, 2 horas, custo R$ 100 por hora. Pagamento faturado em 30 dias, prazo 5 dias úteis, validade 20 dias."
         dados=self.campos_gerador()
         dados["tipo_servico"]="Limpeza interna de painel elétrico com inspeção visual"
         dados["atividades"][0]["nome"]="Limpeza interna e inspeção visual "+qualificador
+        if separado:
+            dados["atividades"][0]["nome"]="Limpeza interna do painel elétrico"
+            dados["atividades"].append(dict(nome="Inspeção visual "+qualificador,descricao="",quantidade=1,
+                                           mao=[],material=[],adicional=[],custo=[]))
         with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(w.urllib.request,"urlopen",return_value=self.mock_ai(dados)):
             f.send(msg)
         return copy.deepcopy(f.draft()["d"])
@@ -1010,6 +1014,25 @@ class AuditoriaReal59(unittest.TestCase):
             self.assertIn("ambígua",f.send("Substitua a inspeção visual pelo teste de funcionamento."))
             self.assertEqual(f.draft()["d"],antes)
 
+        with ModFixture() as f:
+            antes=self.gerador_composto_ia_real(f,separado=True)
+            resp=f.send("Substitua somente a inspeção visual pelo teste de funcionamento. Preserve a limpeza interna e os materiais fornecidos pelo cliente.")
+            d=f.draft()["d"]
+            self.assertEqual([w.norm(x["nome"]) for x in d["atividades"]],["limpeza interna do painel eletrico","teste de funcionamento"],resp)
+            self.assertEqual(d["atividades"][0],antes["atividades"][0])
+            self.assertFalse(d["atividades"][1]["mao"])
+            self.assertIn("material fornecido pelo cliente",w.norm(d["escopo"]))
+            self.assertNotIn("inspecao visual",w.norm(d["escopo"]))
+            f.send("VOLTAR")
+            self.assertEqual(f.draft()["d"],antes)
+        with ModFixture() as f:
+            antes=self.gerador_composto_ia_real(f,"da porta",separado=True)
+            self.assertIn("ambígua",f.send("Substitua a inspeção visual pelo teste de funcionamento."))
+            self.assertEqual(f.draft()["d"],antes)
+            f.send("Inclua a entrega de relatório técnico.")
+            self.assertIn("entrega de relatorio tecnico",[w.norm(x["nome"]) for x in f.draft()["d"]["atividades"]])
+            self.assertEqual(f.count(),0)
+
     def test_gerador_composto_remover_desfazer(self):
         with ModFixture() as f:
             antes=self.gerador_composto(f)
@@ -1030,6 +1053,18 @@ class AuditoriaReal59(unittest.TestCase):
             self.assertEqual(d["atividades"][0]["mao"],antes["atividades"][0]["mao"])
             self.assertNotIn("inspecao visual",w.norm(d["escopo"]))
             self.assertIn("limpeza interna de um painel eletrico",w.norm(d["escopo"]))
+            f.send("VOLTAR")
+            self.assertEqual(f.draft()["d"],antes)
+            self.assertEqual(f.count(),0)
+
+        with ModFixture() as f:
+            antes=self.gerador_composto_ia_real(f,separado=True)
+            resp=f.send("Retire apenas a inspeção visual.")
+            d=f.draft()["d"]
+            self.assertEqual(d["atividades"],[antes["atividades"][0]],resp)
+            self.assertNotIn("inspecao visual",w.norm(d["escopo"]))
+            self.assertNotIn("inspecao visual",w.norm(d["tipo_servico"]))
+            self.assertIn("material fornecido pelo cliente",w.norm(d["escopo"]))
             f.send("VOLTAR")
             self.assertEqual(f.draft()["d"],antes)
             self.assertEqual(f.count(),0)
