@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-20 10:25 (America/Bahia)
-# Motivo: Preservar as regressões anteriores e reproduzir a consulta documental 05 do NETTAUDIT DEV.
+# Último recode: 2026-12-21T13:22:55-03:00
+# Motivo: Regressões reais de edição oficial, voz, financeiro, cadastro e gerador.
 import copy
 import json
 import unittest
@@ -337,7 +337,9 @@ def query_case(group,msg,expected):
                 f.os_rows()
             before=f.draft()
             resp=f.send(msg)
-            self.assertIn(expected,resp)
+            # A semana inicia na segunda-feira; ontem pertence à semana anterior nesse dia.
+            esperado = "100,10" if group=="finance" and msg=="Mostre contas a pagar da semana" and f.today.weekday()==0 else expected
+            self.assertIn(esperado,resp)
             self.assertNotIn("PRIVADO",resp)
             self.assertNotIn("SEGREDO",resp)
             self.assertEqual(before,f.draft())
@@ -792,6 +794,101 @@ class ConsultaDocumental(unittest.TestCase):
             self.assertEqual(f.draft()["m"], "cadastro")
             self.assertEqual(f.count_table("clientes"), 1)
             self.assertEqual(f.count(), 1)
+
+
+
+
+class AuditoriaReal21(unittest.TestCase):
+    def test_financeiro_como_esta(self):
+        with ModFixture() as f:
+            f.finance_rows()
+            f.send("Mostre o orçamento 0087.")
+            resp=f.send("Como está o meu financeiro hoje?")
+            self.assertIn("A pagar",resp)
+            self.assertIn("A receber",resp)
+            self.assertNotIn("filtro do orçamento",resp)
+
+    def test_cadastros_genericos(self):
+        with ModFixture() as f:
+            self.assertIn("CLIENTE ALFA",f.send("Quais clientes tenho cadastrados?"))
+            self.assertIn("CLIENTE ALFA",f.send("Consulte o cadastro da CLIENTE ALFA"))
+            self.assertNotIn("CLIENTE PRIVADO",f.send("Quais clientes tenho cadastrados?"))
+
+    def test_gerador_natural_edicao(self):
+        with ModFixture() as f:
+            f.generator()
+            f.send("Escopo: Limpeza do painel.\nAtividades: inspeção visual.\nMateriais: fornecidos pelo cliente.\nPrazo: a definir.")
+            f.send("Inclua atividade: inspeção visual")
+            f.send("Substitua somente a inspeção visual pelo teste de funcionamento. Preserve a limpeza e os materiais.")
+            d=f.draft()["d"]
+            self.assertTrue(any(w.norm(at["nome"])=="teste de funcionamento" for at in d["atividades"]),d)
+            self.assertNotIn("preserve",w.norm(d["escopo"]))
+            f.send("Inclua a entrega de relatório técnico.")
+            d=f.draft()["d"]
+            self.assertTrue(any("relatório" in at["nome"] for at in d["atividades"]))
+            self.assertNotIn("relatorio",w.norm(d["prazo"]))
+            self.assertIn("fornecidos pelo cliente",w.norm(d["escopo"]))
+            self.assertFalse(f.draft()["assinatura"])
+            f.send("Inclua a entrega de relatório técnico.")
+            self.assertEqual(sum("relatório" in at["nome"] for at in f.draft()["d"]["atividades"]),1)
+            f.send("Remova somente a entrega do relatório técnico.")
+            self.assertNotIn("entrega de relatorio",w.norm(f.draft()["d"]["escopo"]))
+
+    def test_audio_escopo_ativo(self):
+        with ModFixture() as f:
+            f.send("Novo orçamento"); f.send("CLIENTE ALFA")
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(a,"_wa_audio_transcrever",return_value="Serviço e fornecimento de dez válvulas hidráulicas"):
+                resp=f.send_type("","audio")
+            self.assertTrue(resp.startswith("__WA_ORCAMENTO_IA__:"),resp)
+            self.assertIn("válvulas",f.state()[1]["escopo_contexto"])
+
+    def test_pergunta_nao_confirmada(self):
+        self.assertFalse(a._wa_orcamento_compromissos_verificados("Limpeza superficial sem retirada de componentes.","Limpeza interna do painel."))
+        self.assertTrue(a._wa_orcamento_compromissos_verificados("Serviço e fornecimento de válvulas hidráulicas, qtdade 10.","Serviço e fornecimento de válvulas hidráulicas, qtdade 10."))
+
+    def oficial(self,f):
+        f.start(True)
+        self.assertTrue(f.send("APROVAR RASCUNHO").startswith("__WA_ORCAMENTO_CRIADO__:"),f.state())
+        r=f.conn.execute("SELECT * FROM orcamentos WHERE empresa_id=1").fetchone()
+        f.send("Mostre o orçamento "+r["numero"])
+        return dict(r)
+
+    def test_edicao_oficial_confirmada(self):
+        with ModFixture() as f:
+            antes=self.oficial(f)
+            self.assertIn("Edição de", f.send("Editar"))
+            resp=f.send("Altere valor para 4500; prazo 8 dias; pagamento faturado 45 dias")
+            self.assertIn("CONFIRMAR EDIÇÃO",resp)
+            self.assertEqual(f.conn.execute("SELECT valor_total FROM orcamentos").fetchone()[0],antes["valor_total"])
+            self.assertIn("atualizado com sucesso",f.send("CONFIRMAR EDIÇÃO"))
+            r=dict(f.conn.execute("SELECT * FROM orcamentos").fetchone())
+            self.assertEqual((r["valor_total"],r["prazo_entrega"],r["forma_pagamento"]),("4.500,00","8 dias","faturado 45 dias"))
+            self.assertEqual(r["numero"],antes["numero"])
+            self.assertEqual(r["versao"],antes["versao"]+1)
+            self.assertEqual(f.count(),1)
+            self.assertEqual(f.conn.execute("SELECT subtotal FROM orcamento_itens").fetchone()[0],"4.500,00")
+            f.send("CONFIRMAR EDIÇÃO")
+            self.assertEqual(f.conn.execute("SELECT versao FROM orcamentos").fetchone()[0],r["versao"])
+
+    def test_edicao_oficial_cancelar(self):
+        with ModFixture() as f:
+            antes=self.oficial(f)
+            f.send("Editar"); f.send("Altere prazo para 8 dias"); f.send("CANCELAR")
+            self.assertEqual(dict(f.conn.execute("SELECT * FROM orcamentos").fetchone()),antes)
+
+    def test_edicao_oficial_versao(self):
+        with ModFixture() as f:
+            antes=self.oficial(f)
+            f.send("Editar"); f.send("Altere prazo para 8 dias")
+            f.conn.execute("UPDATE orcamentos SET versao=versao+1 WHERE id=?",(antes["id"],)); f.conn.commit()
+            self.assertIn("outra sessão",f.send("CONFIRMAR EDIÇÃO"))
+            self.assertEqual(f.conn.execute("SELECT prazo_entrega FROM orcamentos").fetchone()[0],antes["prazo_entrega"])
+
+    def test_edicao_oficial_protegida(self):
+        with ModFixture() as f:
+            antes=self.oficial(f)
+            f.conn.execute("UPDATE orcamentos SET status='cancelado' WHERE id=?",(antes["id"],)); f.conn.commit()
+            self.assertIn("não pode ser editado",f.send("Editar"))
 
 
 if __name__=="__main__":

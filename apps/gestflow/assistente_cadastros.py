@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_cadastros.py
-# Último recode: 2026-12-19 19:56 (America/Bahia)
-# Motivo: Consultar os cinco catálogos com isolamento, preservando os validadores de criação e omitindo dados pessoais sensíveis.
+# Último recode: 2026-12-21 13:20:06 (America/Bahia)
+# Motivo: Reconhecer consultas genéricas ao catálogo e resolver cadastros por nome quando houver um único tipo autorizado.
 
 import re
 
@@ -90,6 +90,19 @@ def consulta(c, t):
     tipos = {"cliente": r"clientes?", "fornecedor": r"fornecedores?|fornecedor", "produto": r"produtos?",
              "servico": r"servicos?", "funcionario": r"funcionarios?"}
     selecionados = [k for k,v in tipos.items() if re.search(r"\b(?:"+v+r")\b", t)]
+    if not selecionados:
+        generico = re.search(r"\bcadastros? (?:de |da |do )(.+)$", t)
+        if generico:
+            nome = generico[1].strip(" .?!")
+            resultados = []
+            for chave, tabela in TIPOS.items():
+                if not c.pode(tabela):
+                    continue
+                if any(nome in norm(r[0] or "") for r in c.conn.execute(
+                        f"SELECT nome FROM {tabela} WHERE empresa_id=?", (c.eid,))):
+                    resultados.append(chave)
+            if len(resultados) == 1:
+                return consulta(c, "consulte " + resultados[0] + " " + nome)
     if len(selecionados)!=1:
         return "Informe qual cadastro deseja consultar: clientes, fornecedores, produtos, serviços ou funcionários."
     tipo=selecionados[0]
@@ -105,7 +118,7 @@ def consulta(c, t):
     filtro=busca[1].strip() if busca else next((n for n in nomes if re.search(r"(?<!\w)"+re.escape(n)+r"(?!\w)",t)), "")
     if not filtro:
         busca=re.search(r"\b(?:"+tipos[tipo]+r")\s+(?:de |da |do )?(.+)$",t)
-        if busca and not re.match(r"^(?:ativos?|ativas?|inativos?|inativas?|cadastrad[oa]s?|todos|todas|existem|temos|tenho|no sistema|da empresa)$",busca[1]):
+        if busca and not re.fullmatch(r"(?:(?:ativos?|ativas?|inativos?|inativas?|cadastrad[oa]s?|todos|todas|existem|temos|tenho|eu|no sistema|da empresa)\s*)+",busca[1]):
             filtro=busca[1].strip()
     status="inativo" if re.search(r"\binativ",t) else "ativo" if re.search(r"\bativ",t) else ""
     encontrados=[r for r in rows if (not filtro or filtro in norm(r["nome"]) or filtro==str(r["id"]) or filtro==norm(r.get("codigo","")))

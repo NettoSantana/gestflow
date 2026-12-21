@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_modulos.py
-# Último recode: 2026-12-19 19:59 (America/Bahia)
-# Motivo: Interpretação determinística e edição contextual, incluindo valores por extenso e centavos conforme Orçamentos.
+# Último recode: 2026-12-21 13:20:06 (America/Bahia)
+# Motivo: Corrigir consulta financeira conversacional e edições de atividades do gerador mantendo composição e campos comerciais.
 """Interpret only explicit, unambiguous operations. Unknown fields are not filled by guesses."""
 import copy
 import re
@@ -69,7 +69,7 @@ def consulta(c, t, m):
         return None
     if re.match(r"^(?:nao|se|e se|caso|quero (?:criar|cadastrar|alterar)|nova|novo|criar|crie|cadastre|cadastrar|lancar|registre|inclua|incluir|baixar|baixa|paguei|recebi|gastei|iniciar|finalizar|execucao|pdf|foto)\b", t):
         return None
-    leitura = re.search(r"\b(?:lista|listar|liste|mostrar|mostre|ver|consult\w*|busc\w*|quant\w*|qto|total|soma\w*|saldo|qual|quais|detalh\w*|temos|tenho|existe\w*|ultimo\w*|minhas|meus)\b", t)
+    leitura = re.search(r"\b(?:como|lista|listar|liste|mostrar|mostre|ver|consult\w*|busc\w*|quant\w*|qto|total|soma\w*|saldo|qual|quais|detalh\w*|temos|tenho|existe\w*|ultimo\w*|minhas|meus)\b", t)
     if re.search(r"\b(?:a pagar|a receber|titulos?|financeiro|recebimentos?|despesas?)\b", t) and (
             leitura or t in ("contas a pagar", "contas a receber") or re.search(r"\b(?:vencid\w*|em atraso|em aberto)\b", t)):
         return financeiro.consulta(c, t)
@@ -198,6 +198,91 @@ def campos(m, texto, antes, hoje):
     if not t:
         return d if d != antes else None
     if m == "gerador":
+        # Distinguish technical activities from cost items and commercial fields.
+        # Natural scope edits must update the structured composition as well.
+        alteracao = re.match(r"^(substitua|substituir|troque|remova|retire|exclua|inclua|adicione|acrescente|insira)\s+(?:(?:somente|apenas|so)\s+)?(?:a |o |uma |um )?(?:atividade(?: de|:)?\s+)?(.+)$", t)
+        if alteracao and not re.match(r"^(?:material|mao de obra|adicional|custo)\b", alteracao[2]):
+            op = alteracao[1]
+            trecho = raw[alteracao.start(2):].strip(" .")
+            trecho = re.split(r"[.!]\s*(?:preserve|mantenha|nao altere|não altere)\b", trecho, maxsplit=1, flags=re.I)[0].strip(" .")
+            atual = str(d.get("escopo") or "")
+            sombra = norm(trecho)
+            atividades = d.setdefault("atividades", [])
+            def atividade(nome):
+                return dict(nome=nome, descricao="", quantidade=1, **{k: [] for k in gerador.GRUPOS})
+            def inserir(texto, exclusao=False):
+                if norm(texto).rstrip(".") in norm(atual):
+                    return atual
+                # Insert the clause in the right section, never in Prazo.
+                limites = list(re.finditer(r"(?im)^\s*(?:materiais|limites|exclus[oõ]es|prazo|condi[cç][oõ]es)\s*:", atual))
+                if exclusao:
+                    pos = next((x.start() for x in limites if norm(x[0]).startswith("prazo")), len(atual))
+                    clausula = "Exclusão comercial: " + texto.rstrip(".") + "."
+                else:
+                    pos = limites[0].start() if limites else len(atual)
+                    clausula = texto.rstrip(".") + "."
+                return (atual[:pos].rstrip() + "\n\n" + clausula + "\n\n" + atual[pos:].lstrip()).strip()
+            if op in ("inclua","adicione","acrescente","insira"):
+                if re.match(r"^(?:como )?exclusao(?: comercial)?\b", sombra):
+                    trecho = re.sub(r"^(?:como )?exclus[aã]o(?: comercial)?(?: que)?\s*[: ]*","",trecho,flags=re.I)
+                    if not trecho:
+                        raise ValueError("exclusão")
+                    d["escopo"] = inserir(trecho, True)
+                else:
+                    if not any(norm(x.get("nome", "")) == sombra for x in atividades):
+                        atividades.append(atividade(trecho))
+                    # Explicit legacy "inclua atividade:" composes costs; do not duplicate an existing scope.
+                    if not re.match(r"^(?:inclua|adicione|insira) (?:uma? )?atividade\s*:", t):
+                        d["escopo"] = inserir(trecho)
+                return d
+            partes = re.split(r"\s+(?:por|pelo|pela)\s+", trecho, maxsplit=1, flags=re.I) if op in ("substitua","substituir","troque") else [trecho]
+            if op in ("substitua","substituir","troque") and len(partes) != 2:
+                raise ValueError("atividade")
+            alvo = re.sub(r"\b(?:do|da)\b", "de", norm(partes[0]))
+            alvos = [x for x in atividades if re.search(r"(?<!\w)"+re.escape(alvo)+r"(?!\w)", re.sub(r"\b(?:do|da)\b", "de", norm(x.get("nome",""))))]
+            if len(alvos) != 1:
+                # Scope-only edits in a draft without composition remain supported by the editor below.
+                if atividades or op in ("substitua","substituir","troque"):
+                    raise ValueError("atividade")
+            else:
+                antigo = alvos[0]
+                orig, normal = texto_normal(atual)
+                alvo_pat = re.escape(alvo).replace(r"\ de\ ", r"\ (?:de|do|da)\ ")
+                ocorrencias = list(re.finditer(r"(?<!\w)"+alvo_pat+r"(?!\w)", normal))
+                if len(partes) == 2:
+                    novo_nome = re.sub(r"^(?:a|o)\s+", "", partes[1].strip(" ."), flags=re.I)
+                    if not novo_nome or any(x is not antigo and norm(x.get("nome","")) == norm(novo_nome) for x in atividades):
+                        raise ValueError("atividade duplicada")
+                    atividades[atividades.index(antigo)] = atividade(novo_nome)
+                    titulo = str(d.get("tipo_servico") or "")
+                    if titulo:
+                        orig_titulo, norm_titulo = texto_normal(titulo)
+                        for achado in reversed(list(re.finditer(r"(?<!\w)"+alvo_pat+r"(?!\w)",norm_titulo))):
+                            orig_titulo = orig_titulo[:achado.start()]+novo_nome+orig_titulo[achado.end():]
+                        d["tipo_servico"] = orig_titulo
+                    # Do not transfer estimated labor or prices to an unrelated activity.
+                    if ocorrencias:
+                        for achado in reversed(ocorrencias):
+                            orig = orig[:achado.start()] + novo_nome + orig[achado.end():]
+                        d["escopo"] = orig
+                    else:
+                        d["escopo"] = inserir(novo_nome)
+                else:
+                    # Remove only the activity's own clause or an entire standalone line.
+                    for achado in reversed(ocorrencias):
+                        ini = max(orig.rfind("\n",0,achado.start()),orig.rfind(".",0,achado.start()))+1
+                        fim = min([x for x in (orig.find("\n",achado.end()),orig.find(".",achado.end())) if x>=0] or [len(orig)])
+                        linha = orig[ini:fim]
+                        if re.sub(r"\b(?:do|da)\b","de",norm(linha).strip(" -•:")) in (alvo, norm(antigo.get("nome",""))):
+                            orig = orig[:ini] + orig[min(fim+1,len(orig)):]
+                        elif re.search(r"(?i)\s+(?:e|com)\s+$", orig[ini:achado.start()]) and not orig[achado.end():fim].strip():
+                            inicio = ini + re.search(r"(?i)\s+(?:e|com)\s+$",orig[ini:achado.start()]).start()
+                            orig = orig[:inicio]+orig[achado.end():]
+                        else:
+                            raise ValueError("escopo ambíguo")
+                    atividades.remove(antigo)
+                    d["escopo"] = orig.strip()
+                return d
         # An item must be associated with exactly one activity. No implicit prices.
         at = re.fullmatch(r"(?:inclua|adicione|insira) (?:uma? )?atividade\s*[: ]\s*(.+)", raw, re.I)
         if at:
@@ -261,7 +346,7 @@ def campos(m, texto, antes, hoje):
     if m in ("gerador","os") and re.match(r"^(?:substitua|troque|remova|retire|inclua|adicione|acrescente)\b",t):
         chave="escopo" if m=="gerador" else "relato_cliente"
         atual=str(d.get(chave,""))
-        sub=re.fullmatch(r"(?:substitua|troque) (?:a |o )?(.+?) (?:por|pelo|pela) (.+)",raw,re.I)
+        sub=re.fullmatch(r"(?:substitua|troque) (?:(?:apenas|somente) )?(?:a |o )?(.+?) (?:por|pelo|pela) (.+)",raw,re.I)
         rem=re.fullmatch(r"(?:remova|retire) (?:(?:apenas|somente) )?(?:a |o )?(.+)",raw,re.I)
         add=re.fullmatch(r"(?:inclua|adicione|acrescente) (.+)",raw,re.I)
         if sub or rem:

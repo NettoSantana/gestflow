@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/app.py
-# Último recode: 2026-12-19 19:56 (America/Bahia)
-# Motivo: Encaminhar PDFs de OS e prévias privadas do Gerador pela fila durável, com revalidação de vínculo e permissões.
+# Último recode: 2026-12-21 13:20:06 (America/Bahia)
+# Motivo: Estruturar o escopo confirmado em caso de restrição e impedir transformar dúvidas técnicas não respondidas em cláusulas.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -3017,7 +3017,7 @@ def _wa_orcamento_compromissos_verificados(escopo: str, fonte: str) -> bool:
         return " ".join("".join(c for c in unicodedata.normalize("NFD", valor.casefold())
                                 if not unicodedata.combining(c)).split())
     origem = {normalizar(trecho) for trecho in re.split(r"[\n.!?;]+", fonte)}
-    risco = r"\b(?:substitu\w*|troc\w*|fornec\w*|garant\w*|certific\w*|laudos?|ensaios?|testes? de (?:isolacao|isolamento|continuidade)|pecas? inclusas?|materiais inclusos?|reparos?|adequacoes?|prazos?|\d+\s*(?:dias?|horas?|semanas?|mes(?:es)?|unidades?|pecas?|metros?|equipamentos?|componentes?)|(?:um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+(?:dias?|horas?|semanas?|unidades?|pecas?|equipamentos?|componentes?))\b"
+    risco = r"\b(?:sem (?:a )?(?:retirada|desmontagem)|nao (?:esta prevista|inclui|contempla)|exclusivamente|superficial|desligad\w*|isolad\w*|substitu\w*|troc\w*|fornec\w*|garant\w*|certific\w*|laudos?|ensaios?|testes? de (?:isolacao|isolamento|continuidade)|pecas? inclusas?|materiais inclusos?|reparos?|adequacoes?|prazos?|\d+\s*(?:dias?|horas?|semanas?|mes(?:es)?|unidades?|pecas?|metros?|equipamentos?|componentes?)|(?:um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+(?:dias?|horas?|semanas?|unidades?|pecas?|equipamentos?|componentes?))\b"
     for trecho in re.split(r"[\n.!?;]+", escopo):
         trecho = normalizar(trecho)
         if re.search(risco, trecho) and trecho not in origem:
@@ -3086,7 +3086,7 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str, *, candidato_auditoria
                 "text":{"format":{"type":"json_schema","name":"escopo_whatsapp","strict":True,
                     "schema":{"type":"object","properties":{"tipo":{"type":"string","enum":["pergunta","escopo"]},
                         "texto":{"type":"string"}},"required":["tipo","texto"],"additionalProperties":False}}},
-                "input": [{"role":"system","content":"Você é especialista em escopos comerciais de manutenção, fabricação e automação industrial. Preserve os fatos confirmados; não invente especificações, quantidades, materiais, atividades, obrigações, normas, garantias, valores ou prazos. Diferencie materiais de fabricação dos materiais processados. Pergunte somente o essencial, sem repetir respostas. Quando gerar_agora for verdadeiro, entregue o escopo com os dados disponíveis, sem transformar sugestões em compromissos. Não inclua troca, substituição, fornecimento de peças, garantias, reparos, ensaios específicos ou tarefas adicionais sem confirmação explícita. Uma manutenção preventiva não implica manutenção corretiva. Sugira atividades somente em perguntas separadas e não no texto contratual. Quando faltarem informações, limite-se ao objeto confirmado. Preserve literalmente identificações, códigos e títulos informados. Para tipo escopo, escreva integralmente em CAIXA ALTA SEM ACENTOS, com título ESCOPO DE SERVICO – seguido do objeto; primeira seção 1 OBJETIVO DO SERVICO; demais seções numeradas em sequência, por exemplo CARACTERISTICAS GERAIS DO EQUIPAMENTO, FABRICACAO MECANICA, SISTEMA ELETRICO E AUTOMACAO, SERVICOS CONTEMPLADOS, TESTES E VALIDACAO, MATERIAIS, CONDICOES DO SERVICO, conforme pertinentes e confirmadas. Use subseções 6.1, 6.2 quando necessário. Separe títulos, parágrafos e cada atividade por linha em branco; não use listas compactadas, markdown, emojis ou tabelas. Detalhe proporcionalmente à complexidade. Não imponha número fixo de seções. Não inclua avisos internos da IA ou seção LACUNAS na proposta; solicite confirmação em pergunta separada quando essencial, ou omita compromissos não definidos. Valores e condições comerciais são coletados separadamente pelo sistema. Limite do escopo 12000 caracteres; perguntas curtas. Não execute ações." + instrucao_audio},
+                "input": [{"role":"system","content":"Você é especialista em escopos comerciais de manutenção, fabricação e automação industrial. Preserve os fatos confirmados; não invente especificações, quantidades, materiais, atividades, obrigações, normas, garantias, valores ou prazos. Diferencie materiais de fabricação dos materiais processados. Pergunte somente o essencial, sem repetir respostas. Quando gerar_agora for verdadeiro, entregue o escopo com os dados disponíveis, sem transformar sugestões em compromissos. Não inclua troca, substituição, fornecimento de peças, garantias, reparos, ensaios específicos ou tarefas adicionais sem confirmação explícita. Uma manutenção preventiva não implica manutenção corretiva. Sugira atividades somente em perguntas separadas e não no texto contratual. Quando faltarem informações, limite-se ao objeto confirmado. Uma pergunta não respondida não é confirmação de condição, exclusão ou requisito; não descreva o serviço como superficial ou sem desmontagem se não informado. Preserve literalmente identificações, códigos e títulos informados. Para tipo escopo, escreva integralmente em CAIXA ALTA SEM ACENTOS, com título ESCOPO DE SERVICO – seguido do objeto; primeira seção 1 OBJETIVO DO SERVICO; demais seções numeradas em sequência, por exemplo CARACTERISTICAS GERAIS DO EQUIPAMENTO, FABRICACAO MECANICA, SISTEMA ELETRICO E AUTOMACAO, SERVICOS CONTEMPLADOS, TESTES E VALIDACAO, MATERIAIS, CONDICOES DO SERVICO, conforme pertinentes e confirmadas. Use subseções 6.1, 6.2 quando necessário. Separe títulos, parágrafos e cada atividade por linha em branco; não use listas compactadas, markdown, emojis ou tabelas. Detalhe proporcionalmente à complexidade. Não imponha número fixo de seções. Não inclua avisos internos da IA ou seção LACUNAS na proposta; solicite confirmação em pergunta separada quando essencial, ou omita compromissos não definidos. Valores e condições comerciais são coletados separadamente pelo sistema. Limite do escopo 12000 caracteres; perguntas curtas. Não execute ações." + instrucao_audio},
                 {"role":"user","content":json.dumps({"descricao":contexto,"ultima_pergunta":dados.get("escopo_pergunta",""),"rodada":rodada,"gerar_agora":gerar},ensure_ascii=False)}]}
             req = urllib.request.Request("https://api.openai.com/v1/responses", data=json.dumps(payload).encode("utf-8"),
                 headers={"Authorization":f"Bearer {api_key}","Content-Type":"application/json"}, method="POST")
@@ -3137,9 +3137,11 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str, *, candidato_auditoria
                        or (bool(identificacao) and wa_agentes.norm(identificacao) in wa_agentes.norm(escopo_bruto)))
             if restrito:
                 app.logger.warning("[WA_ORCAMENTO_IA] escopo_restrito=compromisso_nao_confirmado")
-                escopo_bruto = contexto
+                # Retain confirmed clauses in a professional structure instead of
+                # returning the original conversational fragment without a document.
+                escopo_bruto = _wa_escopo_organizar_literal(fonte or contexto)
                 if not _wa_orcamento_compromissos_verificados(escopo_bruto, fonte):
-                    escopo_bruto = ""
+                    escopo_bruto = contexto if _wa_orcamento_compromissos_verificados(contexto, fonte) else ""
             if not restrito and not resposta and escopo_bruto:
                 linhas = [x.strip() for x in re.split(r"(?<=[.!?;])\s+|\n+", escopo_bruto) if x.strip()]
                 if linhas and not re.match(r"^escopo de servi", linhas[0], re.I):

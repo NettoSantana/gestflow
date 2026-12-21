@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-20 10:26 (America/Bahia)
-# Motivo: Preservar as correções de todos os módulos e priorizar divergências documentais no orçamento selecionado (NETTAUDIT 05).
+# Último recode: 2026-12-21 13:21:38 (America/Bahia)
+# Motivo: Edição de orçamento oficial aberto com prévia e confirmação; roteamento de áudio e consultas financeiras.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -942,6 +942,131 @@ class Contexto:
         msg += "\nCANCELAR descarta este rascunho."
         return msg, args[0] if m == "gerador" and args[0]["custo_total"] else None
 
+    def editar_oficial(self, texto, tipo, iniciar=False):
+        """Edit an open global WhatsApp budget, never create a second record."""
+        from decimal import Decimal
+        from datetime import timedelta
+        self.exigir("orcamentos", "editar")
+        self.travar()
+        t = norm(texto).strip("!?. ")
+        info = self.info
+        q = info.get("consulta", {})
+        oid = q.get("id") if iniciar else info.get("id")
+        if not oid:
+            return "Consulte o número do orçamento antes de EDITAR.", None
+        row = self.conn.execute("SELECT * FROM orcamentos WHERE id=? AND empresa_id=?", (oid, self.eid)).fetchone()
+        if not row:
+            return "Orçamento não encontrado nesta empresa.", None
+        atual = dict(row)
+        a = self.a
+        if (norm(atual["status"]) != "aberto" or a.status_final_orcamento(atual["status"])
+                or atual.get("origem") != "whatsapp" or atual.get("modo_apresentacao") != "global"
+                or any(self.conn.execute(f"SELECT 1 FROM {tab} WHERE empresa_id=? AND {col}=? LIMIT 1",
+                                         (self.eid, oid)).fetchone() for tab,col in (
+                    ("orcamento_gerador_dados","orcamento_id"),("vendas","origem_orcamento_id"),
+                    ("ordens_servico","origem_orcamento_id")))):
+            return "Este orçamento não pode ser editado pelo WhatsApp. Use o editor autorizado no painel; nenhuma alteração realizada.", None
+        versao = int(atual.get("versao") or 1)
+        campos = {"escopo":"observacoes","valor":"valor_total","pagamento":"forma_pagamento",
+                  "prazo":"prazo_entrega","validade":"validade"}
+        if iniciar:
+            self.salvar(dict(m="orc_edicao", id=oid, versao=versao, consulta=q, d={}, hist=[]))
+            return ("*Edição de " + atual["numero"] + "* — " + atual["cliente"] +
+                    "\nAltere valor, pagamento, prazo, validade ou escopo. Ex.: ALTERE O VALOR PARA 4500."
+                    "\nConfira a prévia e digite CONFIRMAR EDIÇÃO para gravar. CANCELAR descarta os ajustes."), None
+        if t in ("cancelar", "descartar", "cancelar edicao"):
+            self.salvar(dict(m="orc_consulta", consulta=q))
+            return "Edição cancelada. O orçamento oficial foi preservado.", None
+        if versao != info.get("versao"):
+            self.salvar(dict(m="orc_consulta", consulta=q))
+            return "Orçamento alterado em outra sessão. Consulte-o e inicie EDITAR novamente.", None
+        alteracoes = dict(info.get("d", {}))
+        hist = list(info.get("hist", []))
+        def previa():
+            return ("*Prévia de edição — " + atual["numero"] + "*\nCliente: " + atual["cliente"] +
+                    "\n" + "\n".join(k.capitalize() + ": " + str(atual.get(col) or "") + " → " + str(alteracoes[k])
+                                     for k,col in campos.items() if k in alteracoes) +
+                    ("\nDigite CONFIRMAR EDIÇÃO para gravar; CANCELAR descarta." if alteracoes else
+                     "\nNenhum ajuste informado. Altere um campo ou CANCELAR."))
+        if t == "confirmar edicao":
+            if tipo != "text" or not alteracoes:
+                return "Informe ajustes e confirme por texto com CONFIRMAR EDIÇÃO.", None
+            itens = [dict(r) for r in self.conn.execute("SELECT * FROM orcamento_itens WHERE empresa_id=? AND orcamento_id=?", (self.eid,oid))]
+            if len(itens)!=1 or itens[0]["tipo_item"]!="servico" or a._decimal_moeda(itens[0]["quantidade"])!=1:
+                return "Composição não é um valor global simples. Edite pelo painel.", None
+            novo = dict(atual, **{campos[k]:v for k,v in alteracoes.items()})
+            if "valor" in alteracoes:
+                novo.update(total_produtos="0,00",total_servicos=alteracoes["valor"],desconto_valor="0,00",desconto_percentual="0,00")
+                itens[0].update(valor_unitario=alteracoes["valor"],subtotal=alteracoes["valor"],desconto="0,00")
+            token = transacao.set(Unidade(self.conn))
+            try:
+                erro = a.validar_orcamento_para_salvar(novo,itens)
+                if erro:
+                    return erro, None
+                if not a.atualizar_orcamento_db(oid,novo,itens,versao_esperada=versao):
+                    raise ValueError("versão")
+                a.sincronizar_apresentacao_orcamento_db(oid,novo,itens,preservar_descricoes=True)
+                a.registrar_atividade_usuario("edicao","orcamentos","Edição de orçamento pelo WhatsApp",
+                    "/assistente/whatsapp/interno",registro_id=oid,
+                    dados_anteriores={campos[k]:atual[campos[k]] for k in alteracoes},
+                    dados_novos={campos[k]:v for k,v in alteracoes.items()})
+                self.salvar(dict(m="orc_consulta",consulta=q))
+                self.conn.execute("INSERT INTO wa_agentes_historico VALUES(?,?,?,?,?)",
+                    (self.key[1],self.eid,"orc_edicao",hashlib.sha256(json.dumps([oid,versao,alteracoes],sort_keys=True).encode()).hexdigest(),a._wa_vinculo_agora()))
+                return "Orçamento " + atual["numero"] + " atualizado com sucesso. Nenhum novo orçamento foi criado nem enviado ao cliente.", None
+            finally:
+                transacao.reset(token)
+        if t in ("previa","continuar","retomar"):
+            return previa(), None
+        if t in ("voltar","desfazer","desfaca a ultima alteracao"):
+            if not hist:
+                return "Não há ajuste anterior para desfazer.", None
+            alteracoes = hist.pop()
+        elif modulos.cautela(t) or t in ("sim","ok","confirmado","pode continuar","aprovar","1"):
+            return "Nenhuma alteração gravada. " + previa(), None
+        else:
+            antes = dict(alteracoes)
+            ed = edicao_comercial(texto)
+            if ed:
+                for linha in ed.splitlines():
+                    k,v = linha.split(": ",1)
+                    if k=="valor":
+                        n = a._decimal_moeda(v)
+                        if not n.is_finite() or not Decimal("0") < n <= Decimal("999999999.99"):
+                            return "Valor inválido. Nenhuma alteração gravada.", None
+                        v = a._formatar_decimal_brl(n)
+                    elif k=="validade":
+                        validade = a._wa_orcamento_validade(v)
+                        if not validade:
+                            return "Informe validade em dias corridos ou DD/MM/AAAA.", None
+                        dia = validade[1]
+                        dia = a.hoje_empresa() + dia if isinstance(dia,timedelta) else dia
+                        if dia < a.hoje_empresa():
+                            return "A validade não pode estar vencida.", None
+                        v = dia.isoformat()
+                    if not v or len(v)>250 or re.search(r"<[a-zA-Z/!]|\x00", v):
+                        return "Campo inválido. Nenhuma alteração gravada.", None
+                    alteracoes[k]=v
+            else:
+                comando = edicao_orcamento(texto)
+                if comando and comando[0]=="escopo" and comando[1]:
+                    novo_escopo = comando[1]
+                elif intencao_rascunho(texto)=="revisar":
+                    try:
+                        editado = modulos.campos("os",texto,{"relato_cliente":alteracoes.get("escopo",atual["observacoes"] or "")},a.hoje_empresa())
+                    except ValueError:
+                        editado=None
+                    novo_escopo = editado.get("relato_cliente","") if editado else ""
+                else:
+                    return "Informe o campo e o novo conteúdo. Ex.: ALTERE O PRAZO PARA 5 DIAS. " + previa(), None
+                if not novo_escopo or len(novo_escopo)>12000 or a._wa_escopo_com_comando(novo_escopo) or re.search(r"<[a-zA-Z/!]|\x00",novo_escopo):
+                    return "Não consegui isolar a edição do escopo. Nenhum conteúdo foi alterado.", None
+                alteracoes["escopo"] = novo_escopo
+            if alteracoes != antes:
+                hist.append(antes)
+        self.salvar(dict(info,d=alteracoes,hist=hist[-8:]))
+        return previa(), None
+
     def executar(self, texto, tipo, mid, phone):
         a = self.a
         self.estado = a._wa_audio_contexto(self.conn, self.tel)
@@ -967,7 +1092,7 @@ class Contexto:
         if tipo not in ("text", "audio", "image", "document"):
             return "Use texto, áudio, foto ou PDF de até 4 MB.", None
         if tipo in ("text", "audio") and saudacao(texto):
-            ativo = bool(ctx["etapas"] or m in MODS or self.info.get("fluxo_suspenso"))
+            ativo = bool(ctx["etapas"] or m in MODS or m == "orc_edicao" or self.info.get("fluxo_suspenso"))
             if ativo:
                 return saudacao(texto) + " Seu rascunho foi preservado. Envie CONTINUAR para retomá-lo ou MENU para outras opções.", None
             self.salvar({"m": "menu"})
@@ -980,6 +1105,12 @@ class Contexto:
                 anterior = dict(self.info)
             self.salvar(dict(m="menu", fluxo_suspenso=anterior) if anterior else {"m": "menu"})
             return MENU, None
+        if m == "orc_edicao" and tipo in ("text","audio"):
+            return self.editar_oficial(texto,tipo)
+        if tipo == "text" and m == "orc_consulta" and t in ("editar","edite","editar orcamento","editar este orcamento"):
+            if ctx["etapas"] or self.info.get("fluxo_suspenso"):
+                return "Conclua ou cancele o rascunho pendente antes de editar um orçamento oficial.", None
+            return self.editar_oficial(texto,tipo,iniciar=True)
         if tipo == "text" and m == "menu" and t in ("3", "4", "6", "7") and (self.info.get("fluxo_suspenso") or ctx["etapas"]):
             # Navegação somente leitura: não substitui nem confirma a ficha suspensa.
             aviso = "\nRascunho preservado. Envie CONTINUAR para retomar; conclua ou cancele antes de criar outro."
@@ -1006,7 +1137,9 @@ class Contexto:
             if (m in MODS and pedido_orcamento and consulta_gravada and consulta_textual(t, m)
                     and not re.search(r"\b(?:rascunho|previa)\b", t) and intencao_rascunho(texto) != "continuar"):
                 return consulta_segura(self, t, m), None
-            if not pedido_orcamento and (not modulos.cautela(t) or re.match(r"^(?:qual|quais|quanto|quantos|quantas)\b", t)):
+            consulta_financeira = bool(re.match(r"^como (?:esta|estao|vai|vao|anda|andam|ficou)\b",t)
+                                      and re.search(r"\b(?:financeiro|contas a pagar|contas a receber)\b",t))
+            if not pedido_orcamento and (consulta_financeira or not modulos.cautela(t) or re.match(r"^(?:qual|quais|quanto|quantos|quantas)\b", t)):
                 consulta = modulos.consulta(self, t, m)
                 if consulta is not None:
                     ativo = m in MODS or self.info.get("fluxo_suspenso") or ctx["etapas"]
@@ -1141,6 +1274,18 @@ class Contexto:
                 return a._wa_orcamento_receber(self.conn, self.tel, texto, "text"), None
             elif tipo == "audio" and etapa in ("escopo", "escopo_revisao") and t in ("sim", "sim, confirmados", "confirmados", "ok"):
                 return "Envie GERAR ESCOPO ou aprove o escopo por texto.", None
+        if (tipo == "audio" and livre and ctx["etapas"].get("orcamentos") in
+                ("cliente","escopo","escopo_revisao","valor","pagamento","prazo","validade")
+                and not self.info.get("fluxo_suspenso")
+                and not re.match(r"^(?:mostre|listar|liste|mostrar|consultar|consulte|qual|quais|quantos|quantas|quanto|ver|compare)\b",t)):
+            # A dictated service/field is data for the active stage, not a query.
+            # Numeric options and approval/cancellation are never executed from audio.
+            if t.isdigit() or re.search(r"\b(?:aprovar|confirmar|cancelar|enviar|aprovo|confirmo)\b",t):
+                return "Use texto para confirmar, cancelar ou enviar.",None
+            self.travar()
+            if m:
+                self.salvar({})
+            return a._wa_orcamento_receber(self.conn,self.tel,texto,"text"),None
         if tipo in ("text", "audio") and consulta_textual(t, m):
             resultado = consulta_segura(self, t, m)
             if resultado is not None:
@@ -1227,7 +1372,8 @@ class Contexto:
         if tipo in ("text", "audio") and m in ("", "menu", "orc_menu", "orc_consulta") and "financeiro" not in ctx["etapas"]:
             if tipo == "audio":
                 consulta = re.fullmatch(r"(?:listar|mostrar|consultar|ver) (?:os )?orcamentos(?: (?:da|do|de|para) (.+))?", t)
-                if consulta or (m == "orc_consulta" and t not in ("0", "voltar", "menu", "cancelar")):
+                if consulta or (m == "orc_consulta" and t not in ("0", "voltar", "menu", "cancelar") and
+                                (t.isdigit() or re.match(r"^(?:orc-|todos|mostrar|mostre|consultar|consulte|listar|liste|ver)\b",t))):
                     self.exigir("orcamentos")
                     busca = (consulta.group(1) or "") if consulta else ("" if t == "todos" else t)
                     rows = self.conn.execute(
@@ -1261,6 +1407,13 @@ class Contexto:
                 self.salvar({})
                 return a._wa_orcamento_receber(self.conn, self.tel, "continuar", "text"), None
             if m == "orc_menu":
+                if tipo == "audio" and not ctx["etapas"] and t not in ("0","1","2","5"):
+                    campos = a._wa_audio_interpretar(texto,ctx,api)
+                    if campos.pop("modulo","") == "orcamentos" and any(campos.get(k) for k in ("cliente","escopo","valor","pagamento","prazo","validade")):
+                        self.travar()
+                        self.salvar({})
+                        return a._wa_orcamento_receber(self.conn,self.tel,"","audio",campos_audio=campos),None
+                    return "Para criar por áudio, informe o cliente e o serviço, ou digite 1 para iniciar.",None
                 return MENU_ORCAMENTO, None
             if m == "orc_consulta":
                 return "Informe o cliente, número ou TODOS.\n0 — Voltar", None

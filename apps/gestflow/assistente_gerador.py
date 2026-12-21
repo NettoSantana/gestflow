@@ -1,6 +1,6 @@
-# Caminho: apps/gestflow/assistente_gerador.py
-# Último recode: 2026-12-15 01:25:09 (America/Bahia)
-# Motivo: Compor e revisar propostas usando o cálculo oficial antes de numerar.
+# Caminho: GESTFLOW/apps/gestflow/assistente_gerador.py
+# Último recode: 2026-12-21 13:20:06 (America/Bahia)
+# Motivo: Não presumir recursos e impedir aprovação de atividade recém-incluída sem composição confirmada.
 
 import json, re, math
 from werkzeug.datastructures import MultiDict
@@ -27,7 +27,7 @@ REGRAS = """Como orçamentista, redija escopo técnico claro com objetivo, ativi
 Não inclua preços, custos, margens, HTML nem comentários internos no escopo. Não invente fatos, medidas,
 datas, diagnósticos ou preços. Liste materiais e funções necessários, deixe valores desconhecidos vazios.
 Cada atividade contém insumos por unidade da atividade. Listas sem itens devem ser []. Não duplique custos.
-mao.unidade é dia, hora, semana ou mes. Adicional usa percentual da mão de obra ou valor_unitario total fixo.
+Não presuma que o equipamento seja fornecido pelo cliente só porque ele fornece materiais de consumo. Não assuma equipe, horas, quantidades de recursos, exclusões ou prazos; deixe campos não confirmados vazios. mao.unidade é dia, hora, semana ou mes. Adicional usa percentual da mão de obra ou valor_unitario total fixo.
 preco é recomendado, minimo, ideal ou número de venda global. lucro_desejado é líquido em reais, esvazie ao
 mudar o preço diretamente. Percentuais em pontos. Mantenha os parâmetros da empresa salvo pedido expresso.
 Se o cliente fornece materiais descreva no escopo e retire-os dos custos. Preservar itens sem alteração."""
@@ -89,6 +89,8 @@ def calcular(c, d):
         }.items():
             f.add("atividade_" + k, str(v))
         detalhes.append(f"*{nome}* × {qtd:g}")
+        if not any(c.lista(at, grupo) for grupo in GRUPOS):
+            faltam.append("composição ou custo confirmado de " + nome)
         for grupo, campos in GRUPOS.items():
             for item in c.lista(at, grupo):
                 linha = {}
