@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-21T20:16:17-03:00
-# Motivo: Passar calendário de folgas da empresa para previsão em dias úteis de OS.
+# Último recode: 2026-12-21T20:41:04-03:00
+# Motivo: Segregar a equipe literal das atividades técnicas e expor novas provas de regressão.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -132,7 +132,18 @@ Números sem separador de milhar. Responda em português brasileiro. Hoje é """
             original = str(antes.get("escopo") or "")
             # The model extracts cost fields; scope wording is grounded in the supplied facts.
             if not original and fonte:
-                dados["escopo"] = a._wa_escopo_organizar_literal(fonte)
+                # A equipe informada é um recurso, não uma nova entrega técnica.
+                tecnicas, equipe = [], []
+                grupo_equipe = r"(?:(?:um|uma|duas|dois|tres|\d+)\s+)?(?:duplas?|trios?|equipes?)\s+(?:de|com|composta por|formada por)\s+(?:(?:um|uma|dois|duas|tres|quatro|cinco|\d+)\s+)?(?:profissionais?|eletricistas?|ajudantes?|tecnicos?|funcionarios?)(?:\s+(?:qualificados?|especializados?))?"
+                for linha in fonte.splitlines():
+                    if re.fullmatch(grupo_equipe, norm(linha).strip(" .;:")):
+                        if norm(linha).strip(" .;:") not in [norm(x).strip(" .;:") for x in equipe]:
+                            equipe.append(linha)
+                    else:
+                        tecnicas.append(linha)
+                dados["escopo"] = a._wa_escopo_organizar_literal("\n".join(tecnicas))
+                if equipe:
+                    dados["escopo"] = dados["escopo"].rstrip() + "\n\nEQUIPE INFORMADA:\n\n" + "\n".join(equipe)
                 identificacao = a._wa_orcamento_identificacao(texto)
                 if not identificacao:
                     marcador = re.match(r"^\s*((?:TESTE )?HOMOLOGA[ÇC][ÃA]O GESTFLOW)\b", texto, re.I)
@@ -2610,6 +2621,7 @@ _REGRESSOES_REAIS_DEV.update({385: 'test_whatsapp_modulos_regression.AuditoriaRe
 
 _REGRESSOES_REAIS_DEV.update({i: f"test_whatsapp_modulos_regression.ExtensaoModulos.test_{i}" for i in range(395,461)})
 _REGRESSOES_REAIS_DEV.update({461: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_os_em_aberto', 462: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_busca_cadastro_nominal', 463: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_cidade_sem_copula_ou_uf', 464: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_gerador_qualificador_generico', 465: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_prazo_os_dias_uteis', 466: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_lancar_conta_natural'})
+_REGRESSOES_REAIS_DEV.update({467: "test_whatsapp_modulos_regression.AuditoriaReal33.test_real_gerador_equipe_recurso", 468: "test_whatsapp_modulos_regression.AuditoriaReal33.test_real_previa_financeira_incompleta"})
 
 def provar_regressao_real_dev(caso):
     """Allowlisted local assertions on a freshly initialized database, no user data."""

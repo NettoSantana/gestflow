@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_financeiro.py
-# Último recode: 2026-12-19 19:56 (America/Bahia)
-# Motivo: Consultar contas por pessoa, período e situação; lançar títulos oficiais após prévia, validação e confirmação.
+# Último recode: 2026-12-21T20:41:04-03:00
+# Motivo: Mostrar dados coletados em prévia financeira incompleta sem habilitar a confirmação.
 
 import re
 from datetime import date
@@ -105,9 +105,29 @@ Use sem pessoa, sem atividade e sem documento somente se informados. Nunca inven
         if status == "pago":
             c.exigir("financeiro", "aprovar")
         obrig = ["descricao", "valor", "pessoa", "categoria", "atividade", "data", "forma", "documento"]
-        for k in obrig:
-            if not campos[k]:
-                return "Informe " + k + ". Use SEM PESSOA, SEM ATIVIDADE, NÃO DEFINIDA ou SEM DOCUMENTO quando aplicável.", False, None
+        pendentes = [k for k in obrig if not campos[k]]
+        if pendentes:
+            msg = "Informe " + pendentes[0] + ". Use SEM PESSOA, SEM ATIVIDADE, NÃO DEFINIDA ou SEM DOCUMENTO quando aplicável."
+            rotulos = {"descricao": "Descrição", "valor": "Valor", "pessoa": "Pessoa", "categoria": "Categoria",
+                       "atividade": "Atividade", "data": "Vencimento" if status == "aberto" else "Data do pagamento/recebimento",
+                       "forma": "Forma", "documento": "Documento", "observacoes": "Observações"}
+            preenchidos = []
+            for k in (*obrig, "observacoes"):
+                v = campos[k]
+                if not v:
+                    continue
+                if k == "valor" and re.fullmatch(r"(?:R\$\s*)?(?:\d{1,12}|\d{1,3}(?:\.\d{3}){1,3})(?:,\d{1,2})?", v):
+                    v = br(c.a._decimal_moeda(v))
+                elif k == "data":
+                    try:
+                        v = date.fromisoformat(v).strftime("%d/%m/%Y")
+                    except ValueError:
+                        pass
+                preenchidos.append(rotulos[k] + ": " + v)
+            if preenchidos:
+                msg += "\n\n*Prévia parcial — " + tipo.upper() + " / " + status + "*\n" + "\n".join(preenchidos)
+                msg += "\nPendências: " + ", ".join(rotulos[k] for k in pendentes) + ". Nada foi gravado."
+            return msg, False, None
         try:
             if not re.fullmatch(r"(?:R\$\s*)?(?:\d{1,12}|\d{1,3}(?:\.\d{3}){1,3})(?:,\d{1,2})?", campos["valor"]):
                 raise ValueError("valor")

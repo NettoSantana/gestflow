@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-21T20:16:17-03:00
-# Motivo: Preservar os 66 testes de módulos e incorporar as regressões observadas no WhatsApp MAIN.
+# Último recode: 2026-12-21T20:41:04-03:00
+# Motivo: Incorporar as duas regressões reais de equipe no escopo e prévia financeira parcial.
 import copy
 import json
 import unittest
@@ -1864,6 +1864,45 @@ class AuditoriaReal33(unittest.TestCase):
             d=f.draft()["d"]
             self.assertEqual((d["descricao"],d["valor"],d["data"]),("TESTE FICTICIO","4200,50","2026-12-30"))
             self.assertEqual(f.count_table("financeiro_titulos"),0)
+
+
+    def test_real_gerador_equipe_recurso(self):
+        with ModFixture() as f:
+            f.send("Gerador de orçamentos")
+            msg="TESTE HOMOLOGACAO GESTFLOW: instalação de cinco luminárias industriais, com inspeção visual. Materiais fornecidos pelo cliente. Uma dupla de profissionais."
+            dados=AuditoriaReal59().campos_gerador()
+            dados["tipo_servico"]="Instalação de luminárias industriais"
+            dados["cliente"]=""
+            dados["escopo"]="Instalação de luminárias, inspeção visual, uma dupla de profissionais."
+            dados["atividades"][0]["nome"]="Instalação das luminárias"
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(w.urllib.request,"urlopen",return_value=AuditoriaReal59().mock_ai(dados)):
+                resp=f.send(msg)
+            escopo=f.draft()["d"]["escopo"]
+            atividade=escopo.split("ATIVIDADES INFORMADAS",1)[1].split("RESPONSABILIDADES",1)[0]
+            self.assertNotIn("dupla",atividade)
+            self.assertIn("instalação de cinco luminárias",atividade)
+            self.assertIn("inspeção visual",atividade)
+            self.assertIn("Materiais fornecidos pelo cliente",escopo)
+            self.assertIn("Uma dupla de profissionais",escopo.split("EQUIPE INFORMADA:",1)[1])
+            self.assertEqual(f.count(),0)
+
+    def test_real_previa_financeira_incompleta(self):
+        with ModFixture() as f:
+            f.send("Quero lançar uma nova conta a pagar.")
+            res=f.send("Descrição TESTE FICTICIO, valor 4200,50, vencimento 30/12/2026.")
+            antes=copy.deepcopy(f.draft()["d"])
+            for retorno in (res,f.send("PRÉVIA")):
+                self.assertIn("Prévia parcial",retorno)
+                self.assertIn("TESTE FICTICIO",retorno)
+                self.assertIn("R$ 4.200,50",retorno)
+                self.assertIn("30/12/2026",retorno)
+                self.assertIn("Pendências",retorno)
+                self.assertNotIn("Para gravar",retorno)
+            self.assertEqual(f.draft()["d"],antes)
+            self.assertFalse(f.draft()["assinatura"])
+            f.send("CONFIRMAR LANÇAMENTO")
+            self.assertEqual(f.count_table("financeiro_titulos"),0)
+
 
 if __name__=="__main__":
     unittest.main()
