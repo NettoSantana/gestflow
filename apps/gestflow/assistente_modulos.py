@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_modulos.py
-# Último recode: 2026-12-21 13:20:06 (America/Bahia)
-# Motivo: Corrigir consulta financeira conversacional e edições de atividades do gerador mantendo composição e campos comerciais.
+# Último recode: 2026-12-21T14:45:38-03:00
+# Motivo: Reconhecer continuação de consulta financeira; preservar composição de atividade remanescente e exigir custo da atividade nova.
 """Interpret only explicit, unambiguous operations. Unknown fields are not filled by guesses."""
 import copy
 import re
@@ -71,7 +71,7 @@ def consulta(c, t, m):
         return None
     leitura = re.search(r"\b(?:como|lista|listar|liste|mostrar|mostre|ver|consult\w*|busc\w*|quant\w*|qto|total|soma\w*|saldo|qual|quais|detalh\w*|temos|tenho|existe\w*|ultimo\w*|minhas|meus)\b", t)
     if re.search(r"\b(?:a pagar|a receber|titulos?|financeiro|recebimentos?|despesas?)\b", t) and (
-            leitura or t in ("contas a pagar", "contas a receber") or re.search(r"\b(?:vencid\w*|em atraso|em aberto)\b", t)):
+            leitura or re.fullmatch(r"(?:e |agora |e agora )?(?:as |os |minhas |meus )?(?:contas|titulos)?\s*a (?:pagar|receber)", t) or re.search(r"\b(?:vencid\w*|em atraso|em aberto)\b", t)):
         return financeiro.consulta(c, t)
     if (re.search(r"\bord(?:em|ens) de servico\b|\bos(?:-\d|\s+(?:#?\d|da |do |de |para |abert|finaliz|cancel|em andamento|tecnico|hoje|amanha|venc|neste|no mes))", t) or re.search(r"\b(?:listar|liste|mostrar|mostre|consultar|ver|minhas|quantas) (?:as )?os$",t)) and leitura:
         return ordem.consulta(c, t)
@@ -249,11 +249,31 @@ def campos(m, texto, antes, hoje):
                 orig, normal = texto_normal(atual)
                 alvo_pat = re.escape(alvo).replace(r"\ de\ ", r"\ (?:de|do|da)\ ")
                 ocorrencias = list(re.finditer(r"(?<!\w)"+alvo_pat+r"(?!\w)", normal))
+                nome_original, nome_normal = texto_normal(str(antigo.get("nome", "")))
+                composto = None
+                if not re.fullmatch(alvo_pat, nome_normal):
+                    # Only split an explicit conjunction. Never discard costs for the retained activity.
+                    sufixo = re.fullmatch(r"(.+?)\s*[, ]+?(?:e|com)\s+"+alvo_pat, nome_normal)
+                    prefixo = re.fullmatch(alvo_pat+r"\s*[, ]+?(?:e|com)\s+(.+)", nome_normal)
+                    resto = sufixo or prefixo
+                    if not resto:
+                        raise ValueError("atividade composta ambígua")
+                    composto = nome_original[resto.start(1):resto.end(1)].strip(" ,.")
+                    if not composto or any(x is not antigo and norm(x.get("nome","")) == norm(composto) for x in atividades):
+                        raise ValueError("atividade composta ambígua")
                 if len(partes) == 2:
                     novo_nome = re.sub(r"^(?:a|o)\s+", "", partes[1].strip(" ."), flags=re.I)
                     if not novo_nome or any(x is not antigo and norm(x.get("nome","")) == norm(novo_nome) for x in atividades):
                         raise ValueError("atividade duplicada")
-                    atividades[atividades.index(antigo)] = atividade(novo_nome)
+                    if composto:
+                        antigo["nome"] = composto
+                        # A descrição da ficha precificada continua ligada ao serviço mantido.
+                        # O escopo integral conserva a redação técnica; o novo item exige composição.
+                        if re.search(alvo_pat, norm(antigo.get("descricao") or "")):
+                            antigo["descricao"] = composto
+                        atividades.insert(atividades.index(antigo)+1, atividade(novo_nome))
+                    else:
+                        atividades[atividades.index(antigo)] = atividade(novo_nome)
                     titulo = str(d.get("tipo_servico") or "")
                     if titulo:
                         orig_titulo, norm_titulo = texto_normal(titulo)
@@ -273,14 +293,23 @@ def campos(m, texto, antes, hoje):
                         ini = max(orig.rfind("\n",0,achado.start()),orig.rfind(".",0,achado.start()))+1
                         fim = min([x for x in (orig.find("\n",achado.end()),orig.find(".",achado.end())) if x>=0] or [len(orig)])
                         linha = orig[ini:fim]
-                        if re.sub(r"\b(?:do|da)\b","de",norm(linha).strip(" -•:")) in (alvo, norm(antigo.get("nome",""))):
+                        if re.sub(r"\b(?:do|da)\b","de",norm(linha).strip(" -•:")) == alvo:
                             orig = orig[:ini] + orig[min(fim+1,len(orig)):]
                         elif re.search(r"(?i)\s+(?:e|com)\s+$", orig[ini:achado.start()]) and not orig[achado.end():fim].strip():
                             inicio = ini + re.search(r"(?i)\s+(?:e|com)\s+$",orig[ini:achado.start()]).start()
                             orig = orig[:inicio]+orig[achado.end():]
                         else:
                             raise ValueError("escopo ambíguo")
-                    atividades.remove(antigo)
+                    if composto:
+                        antigo["nome"] = composto
+                        if re.search(alvo_pat, norm(antigo.get("descricao") or "")):
+                            antigo["descricao"] = composto
+                        titulo, titulo_norm = texto_normal(str(d.get("tipo_servico") or ""))
+                        trecho_titulo = re.fullmatch(r"(.+?)\s+(?:e|com)\s+"+alvo_pat, titulo_norm)
+                        if trecho_titulo:
+                            d["tipo_servico"] = titulo[trecho_titulo.start(1):trecho_titulo.end(1)].strip(" ,.")
+                    else:
+                        atividades.remove(antigo)
                     d["escopo"] = orig.strip()
                 return d
         # An item must be associated with exactly one activity. No implicit prices.

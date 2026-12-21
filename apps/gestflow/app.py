@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/app.py
-# Último recode: 2026-12-21 13:20:06 (America/Bahia)
-# Motivo: Estruturar o escopo confirmado em caso de restrição e impedir transformar dúvidas técnicas não respondidas em cláusulas.
+# Último recode: 2026-12-21T14:45:38-03:00
+# Motivo: Separar dados técnicos e comerciais da fonte de escopo; permitir PDF de orçamento existente só ao solicitante autorizado pela fila.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -2977,6 +2977,41 @@ def _wa_escopo_limpar_pedido(escopo: str) -> str:
     return re.sub(r"^\s*(?:(?:eu )?(?:preciso|quero|gostaria de)\s+)(?:elaborar|fazer|emitir|preparar|realizar)\s+(?:um |uma |o |a )?", "", escopo, flags=re.I | re.M).strip()
 
 
+def _wa_escopo_fonte_tecnica(texto: str, cliente: str = "", identificacao: str = "", *, gerador: bool = False) -> str:
+    """Retém cláusulas técnicas literais, sem cabeçalhos de intenção ou dados comerciais."""
+    texto = _wa_escopo_limpar_pedido(str(texto or ""))
+    partes = []
+    for linha in re.split(r"(?<=[.!?;])\s+|\n+", texto):
+        linha = linha.strip(" ;")
+        if identificacao:
+            linha = re.sub(r"\b(?:identifique\s+como|identifica[çc][ãa]o(?:\s+literal)?)\s*[:=]?\s*" +
+                           re.escape(identificacao) + r"\b", "", linha, flags=re.I).strip(" .;")
+            linha = re.sub(r"^" + re.escape(identificacao) + r"[.:; ]*", "", linha, flags=re.I)
+        linha = re.sub(r"^(?:TESTE )?HOMOLOGA[ÇC][ÃA]O GESTFLOW[.:; ]*", "", linha, flags=re.I)
+        # A ligação explícita entre destinatário e objeto define a fronteira da descrição.
+        linha = re.sub(r"^(?:um |uma )?(?:or[çc]amento|proposta)\s+(?:para|da|do|de)\s+.{1,160}?\s+"
+                       r"(?:referente\s+[àa]|relativo\s+[àa]|sobre|relacionado\s+[àa])\s*",
+                       "", linha, flags=re.I)
+        if cliente:
+            variantes = [cliente, cliente.split()[0]] if cliente.split() else []
+            for nome in sorted(set(variantes), key=len, reverse=True):
+                if len(nome) < 3:
+                    continue
+                linha = re.sub(r"^(?:(?:um |uma )?(?:or[çc]amento|proposta)\s+para\s+(?:a |o )?|cliente\s*[: ]+)"
+                               + re.escape(nome) + r"(?=[\s.,;:]|$)(?:\s*[,;:]\s*|\s+|\s*\.?$)",
+                               "", linha, flags=re.I).strip(" .;")
+        normal = wa_agentes.norm(linha).strip(" .;:")
+        if not normal or normal in ("orcamento", "proposta", "orcamento para", "proposta para"):
+            continue
+        if re.match(r"^(?:(?:o |a )?(?:valor(?: global| total)?|preco|condicao de pagamento|pagamento|prazo(?: de entrega)?|validade(?: da proposta)?|cliente)\s*(?:[:=]|\b)|(?:identifique como|identificacao literal)\b)", normal):
+            continue
+        if gerador and re.match(r"^(?:\d+|um|uma|dois|duas|tres|quatro|cinco)\s+(?:eletricistas?|ajudantes?|tecnicos?|funcionarios?|profissionais?|horas?|dias?)\b|^(?:equipe|custo|mao de obra)\s*[:=]", normal):
+            continue
+        if not _wa_escopo_com_comando(linha):
+            partes.append(linha)
+    return "\n".join(partes)
+
+
 def _wa_escopo_organizar_literal(escopo: str) -> str:
     """Organiza somente cláusulas existentes; não converte cabeçalhos em atividades."""
     grupos = {"ATIVIDADES INFORMADAS": [], "RESPONSABILIDADES": [], "EXCLUSÕES": []}
@@ -3017,7 +3052,7 @@ def _wa_orcamento_compromissos_verificados(escopo: str, fonte: str) -> bool:
         return " ".join("".join(c for c in unicodedata.normalize("NFD", valor.casefold())
                                 if not unicodedata.combining(c)).split())
     origem = {normalizar(trecho) for trecho in re.split(r"[\n.!?;]+", fonte)}
-    risco = r"\b(?:sem (?:a )?(?:retirada|desmontagem)|nao (?:esta prevista|inclui|contempla)|exclusivamente|superficial|desligad\w*|isolad\w*|substitu\w*|troc\w*|fornec\w*|garant\w*|certific\w*|laudos?|ensaios?|testes? de (?:isolacao|isolamento|continuidade)|pecas? inclusas?|materiais inclusos?|reparos?|adequacoes?|prazos?|\d+\s*(?:dias?|horas?|semanas?|mes(?:es)?|unidades?|pecas?|metros?|equipamentos?|componentes?)|(?:um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+(?:dias?|horas?|semanas?|unidades?|pecas?|equipamentos?|componentes?))\b"
+    risco = r"\b(?:relat[oó]rios?|registro de (?:condicao|resultados?)|sem (?:a )?(?:retirada|desmontagem)|nao (?:esta prevista|inclui|contempla)|exclusivamente|superficial|desligad\w*|isolad\w*|substitu\w*|troc\w*|fornec\w*|garant\w*|certific\w*|laudos?|ensaios?|testes? de (?:isolacao|isolamento|continuidade)|pecas? inclusas?|materiais inclusos?|reparos?|adequacoes?|prazos?|\d+\s*(?:dias?|horas?|semanas?|mes(?:es)?|unidades?|pecas?|metros?|equipamentos?|componentes?)|(?:um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+(?:dias?|horas?|semanas?|unidades?|pecas?|equipamentos?|componentes?))\b"
     for trecho in re.split(r"[\n.!?;]+", escopo):
         trecho = normalizar(trecho)
         if re.search(risco, trecho) and trecho not in origem:
@@ -3131,9 +3166,13 @@ def _wa_orcamento_ia_resolver(remetente: str, token: str, *, candidato_auditoria
         else:
             etapa = "escopo_revisao"
             escopo_bruto = _wa_escopo_limpar_pedido(resposta["texto"] if resposta else contexto)
-            fonte = _wa_escopo_limpar_pedido(str(dados.get("escopo_fonte_original") or contexto))
+            fonte = _wa_escopo_fonte_tecnica(str(dados.get("escopo_fonte_original") or contexto),
+                                             str(dados.get("cliente") or ""), identificacao)
+            if not fonte:
+                fonte = _wa_escopo_fonte_tecnica(contexto, str(dados.get("cliente") or ""), identificacao)
             # Uma identificação literal pertence ao documento, nunca ao equipamento.
             restrito = (not _wa_orcamento_compromissos_verificados(escopo_bruto, fonte)
+                       or _wa_escopo_com_comando(escopo_bruto)
                        or (bool(identificacao) and wa_agentes.norm(identificacao) in wa_agentes.norm(escopo_bruto)))
             if restrito:
                 app.logger.warning("[WA_ORCAMENTO_IA] escopo_restrito=compromisso_nao_confirmado")
@@ -4479,8 +4518,13 @@ def _wa_audio_interpretar(texto: str, contexto: dict, api_key: str) -> dict[str,
     limites = {"escopo": 2500, "descricao": 500}
     extraidos = {campo: valor.strip() for campo, valor in dados.items() if 0 < len(valor.strip()) <= limites.get(campo, 200)}
     if extraidos.get("modulo") == "orcamentos":
-        extraidos["escopo_fonte_original"] = texto[:12000]
         identificacao = _wa_orcamento_identificacao(texto)
+        fonte = _wa_escopo_fonte_tecnica(texto[:12000], extraidos.get("cliente", ""), identificacao)
+        if extraidos.get("escopo") and fonte:
+            extraidos["escopo_fonte_original"] = fonte
+        elif extraidos.get("escopo") and not fonte:
+            # Um pedido que só informa o cliente não é uma descrição de serviço.
+            extraidos.pop("escopo", None)
         if identificacao:
             extraidos["identificacao"] = identificacao
             extraidos["escopo"] = re.sub(re.escape(identificacao), "", extraidos.get("escopo", ""), flags=re.I).strip(" .;")
@@ -4710,6 +4754,9 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             orcamento_pdf_id = int(mensagem.split(":", 1)[1])
             acao_pdf = "cliente"
             mensagem = "Encaminhamento confirmado. Tentando enviar o PDF oficial ao WhatsApp cadastrado do cliente."
+        elif mensagem.startswith("__WA_ORCAMENTO_CONSULTA_PDF__:"):
+            anexo_modulo = ("orc_pdf", {"id": int(mensagem.split(":",1)[1])})
+            mensagem = "Solicitação de PDF recebida. O orçamento existente será enviado ao seu WhatsApp pela fila."
         elif mensagem.startswith("__WA_OS_PDF__:"):
             anexo_modulo = ("os_pdf", {"id": int(mensagem.split(":",1)[1])})
             mensagem = "Solicitação de PDF da OS recebida. O relatório será processado na fila."
@@ -50169,7 +50216,7 @@ def _wa_outbox_validar_vinculo(row):
         return False
     if row["kind"] == "text":
         return destino == origem
-    if row["kind"] in ("os_pdf", "gerador_image"):
+    if row["kind"] in ("os_pdf", "orc_pdf", "gerador_image"):
         if destino != origem:
             return False
         with conectar_db() as conn:
@@ -50181,6 +50228,10 @@ def _wa_outbox_validar_vinculo(row):
                 oid = int(json.loads(row["payload"])["id"])
                 return bool(c.pode("ordens_servico","exportar") and conn.execute(
                     "SELECT 1 FROM ordens_servico WHERE empresa_id=? AND id=?", (c.eid,oid)).fetchone())
+            if row["kind"] == "orc_pdf":
+                oid = int(json.loads(row["payload"])["id"])
+                return bool(c.pode("orcamentos","exportar") and conn.execute(
+                    "SELECT 1 FROM orcamentos WHERE empresa_id=? AND id=?", (c.eid,oid)).fetchone())
             return bool(c.pode("gerador_orcamentos","criar") and c.pode("orcamentos","criar"))
     if row["kind"] != "document":
         return False
@@ -50202,7 +50253,7 @@ def _wa_outbox_validar_vinculo(row):
 
 def _wa_outbox_enviar(row):
     payload = json.loads(row["payload"])
-    if row["kind"] in ("os_pdf","gerador_image"):
+    if row["kind"] in ("os_pdf","orc_pdf","gerador_image"):
         chave = tuple(json.loads(row["identity"]))
         with app.test_request_context("/assistente/whatsapp/fila-interna"), conectar_db() as conn:
             try:
@@ -50215,6 +50266,12 @@ def _wa_outbox_enviar(row):
             if row["kind"] == "os_pdf":
                 reg = buscar_ordem_servico_por_id(int(payload["id"]))
                 blob,nome = _gerar_pdf_whatsapp_modulo("ordem_servico",reg)
+                mime,tipo = "application/pdf","document"
+            elif row["kind"] == "orc_pdf":
+                reg = buscar_orcamento_por_id(int(payload["id"]))
+                if not reg or int(reg["empresa_id"]) != c.eid:
+                    return False,"Orçamento não localizado",{"code":"authorization_changed"}
+                blob,nome = _gerar_pdf_whatsapp_modulo("orcamento",reg)
                 mime,tipo = "application/pdf","document"
             else:
                 blob,nome = wa_agentes.painel.imagem(payload["g"]),"previa.png"

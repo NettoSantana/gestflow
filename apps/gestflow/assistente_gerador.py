@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_gerador.py
-# Último recode: 2026-12-21 13:20:06 (America/Bahia)
-# Motivo: Não presumir recursos e impedir aprovação de atividade recém-incluída sem composição confirmada.
+# Último recode: 2026-12-21T14:45:38-03:00
+# Motivo: Impedir entregas e compromissos técnicos não solicitados na redação do gerador.
 
 import json, re, math
 from werkzeug.datastructures import MultiDict
@@ -24,9 +24,9 @@ MODELO["atividades"] = [
     }
 ]
 REGRAS = """Como orçamentista, redija escopo técnico claro com objetivo, atividades, materiais, limites e prazo.
-Não inclua preços, custos, margens, HTML nem comentários internos no escopo. Não invente fatos, medidas,
+Não inclua preços, custos, margens, HTML nem comentários internos no escopo. Não acrescente relatórios, registros de resultados, testes, exclusões, reparos ou demais entregas sem solicitação explícita. Não invente fatos, medidas,
 datas, diagnósticos ou preços. Liste materiais e funções necessários, deixe valores desconhecidos vazios.
-Cada atividade contém insumos por unidade da atividade. Listas sem itens devem ser []. Não duplique custos.
+Cada atividade contém insumos por unidade da atividade. Listas sem itens devem ser []. Não duplique custos. Preserve a composição de uma atividade composta quando só uma parte for editada; separe a nova atividade sem custo até confirmação.
 Não presuma que o equipamento seja fornecido pelo cliente só porque ele fornece materiais de consumo. Não assuma equipe, horas, quantidades de recursos, exclusões ou prazos; deixe campos não confirmados vazios. mao.unidade é dia, hora, semana ou mes. Adicional usa percentual da mão de obra ou valor_unitario total fixo.
 preco é recomendado, minimo, ideal ou número de venda global. lucro_desejado é líquido em reais, esvazie ao
 mudar o preço diretamente. Percentuais em pontos. Mantenha os parâmetros da empresa salvo pedido expresso.

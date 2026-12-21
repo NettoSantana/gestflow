@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-21T13:28:10-03:00
-# Motivo: Edição oficial, roteamento de voz/consultas e regressões isoladas disponibilizadas ao NETTAUDIT DEV.
+# Último recode: 2026-12-21T14:45:38-03:00
+# Motivo: Roteamento de PDF próprio, estado de rascunho e redação do gerador ancorada no conteúdo confirmado.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -126,6 +126,21 @@ Números sem separador de milhar. Responda em português brasileiro. Hoje é """
     if not isinstance(dados, dict) or len(json.dumps(dados)) > 32000:
         raise ValueError("ficha")
     if mod:
+        if mod is gerador and dados.get("escopo") and dados["escopo"] != antes.get("escopo"):
+            fonte = a._wa_escopo_fonte_tecnica(texto, str(dados.get("cliente") or antes.get("cliente") or ""),
+                                               a._wa_orcamento_identificacao(texto), gerador=True)
+            original = str(antes.get("escopo") or "")
+            # The model extracts cost fields; scope wording is grounded in the supplied facts.
+            if not original and fonte:
+                dados["escopo"] = a._wa_escopo_organizar_literal(fonte)
+                identificacao = a._wa_orcamento_identificacao(texto)
+                if not identificacao:
+                    marcador = re.match(r"^\s*((?:TESTE )?HOMOLOGA[ÇC][ÃA]O GESTFLOW)\b", texto, re.I)
+                    identificacao = marcador[1] if marcador else ""
+                if identificacao:
+                    dados["escopo"] = identificacao + "\n\n" + dados["escopo"]
+            elif not a._wa_orcamento_compromissos_verificados(str(dados["escopo"]), original + "\n" + fonte):
+                raise ValueError("atividade não confirmada no escopo")
         return {k: dados.get(k, antes.get(k, "")) for k in mod.MODELO}
     return dados["texto"]
 
@@ -1067,6 +1082,45 @@ class Contexto:
         self.salvar(dict(info,d=alteracoes,hist=hist[-8:]))
         return previa(), None
 
+
+    def pdf_orcamento(self, t, m, ctx):
+        """PDF próprio: referência inequívoca, consulta autorizada, sem operação comercial."""
+        if re.search(r"\b(?:outra empresa|outro usuario|sem permissao|sem autorizacao)\b", t):
+            return None
+        pedido = re.fullmatch(
+            r"(?:(?:por favor[, ]+)?(?:reenvie|reenviar|envie|enviar|mande|mandar|me envie|me mande|"
+            r"receber|baixar|gere|gerar)\s+(?:o )?)?pdf"
+            r"(?:\s+(?:(?:do|de|deste|desse)\s+)?(?:orcamento\s+)?(orc-\d{4}-\d+|\d{1,10}))?"
+            r"(?:\s+(?:para mim|no meu whatsapp|para o meu whatsapp|por favor))?", t)
+        if not pedido:
+            return None
+        numero = pedido[1]
+        # Bare PDF during a draft may be a reference to the scope, not an export command.
+        if not numero and (m in MODS or m == "orc_edicao" or ctx["etapas"]):
+            return None
+        self.exigir("orcamentos", "exportar")
+        if numero:
+            if numero.startswith("orc-"):
+                rows = self.conn.execute("SELECT id FROM orcamentos WHERE empresa_id=? AND lower(numero)=?", (self.eid, numero)).fetchall()
+            else:
+                rows = [r for r in self.conn.execute("SELECT id,numero FROM orcamentos WHERE empresa_id=?", (self.eid,))
+                        if norm(r["numero"]).split("-")[-1].lstrip("0") == numero.lstrip("0")]
+        else:
+            selecionado = (self.info.get("consulta") or {}).get("id") if m == "orc_consulta" else None
+            if not selecionado:
+                # Preserve the previous just-created quote flow; it has its own strict checks.
+                if m in ("", "menu"):
+                    linha = self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='whatsapp_orcamento_rascunhos'").fetchone()
+                    if linha and self.conn.execute(
+                        "SELECT 1 FROM whatsapp_orcamento_rascunhos WHERE telefone=? AND usuario_id=? AND empresa_id=? AND sessao_versao=? AND vinculado_em=? AND etapa='criado'",
+                        self.key).fetchone():
+                        return None
+                return "Informe o código do orçamento para enviar o PDF ao seu WhatsApp."
+            rows = self.conn.execute("SELECT id FROM orcamentos WHERE empresa_id=? AND id=?", (self.eid, selecionado)).fetchall()
+        if len(rows) != 1:
+            return "Orçamento não localizado ou referência ambígua. Informe o código completo."
+        return "__WA_ORCAMENTO_CONSULTA_PDF__:" + str(rows[0]["id"])
+
     def executar(self, texto, tipo, mid, phone):
         a = self.a
         self.estado = a._wa_audio_contexto(self.conn, self.tel)
@@ -1105,6 +1159,16 @@ class Contexto:
                 anterior = dict(self.info)
             self.salvar(dict(m="menu", fluxo_suspenso=anterior) if anterior else {"m": "menu"})
             return MENU, None
+        if tipo == "text" and m != "orc_edicao" and not re.search(r"\?", texto):
+            pdf = self.pdf_orcamento(t, m, ctx)
+            if pdf is not None:
+                return pdf, None
+        if tipo in ("text", "audio") and re.fullmatch(
+                r"(?:(?:qual (?:e )?|como esta )?(?:o )?(?:status|situacao|estado) (?:do |de )?(?:meu |o )?rascunho(?: atual)?|(?:existe|tenho) (?:um )?rascunho(?: ativo)?)", t):
+            if not (m in MODS or m == "orc_edicao" or self.info.get("fluxo_suspenso") or ctx["etapas"]):
+                return "Nenhum rascunho ativo nesta sessão.", None
+            etapa = ctx["etapas"].get("orcamentos") or ctx["etapas"].get("financeiro")
+            return "Há um rascunho ou operação pendente" + (f" • etapa: {etapa.replace('_',' ')}." if etapa else ".") + " Envie CONTINUAR para retomar.", None
         if m == "orc_edicao" and tipo in ("text","audio"):
             return self.editar_oficial(texto,tipo)
         if tipo == "text" and m == "orc_consulta" and t in ("editar","edite","editar orcamento","editar este orcamento"):
@@ -2377,6 +2441,7 @@ def provar_operacao_dev(a, caso, passos=None):
 
 
 _REGRESSOES_REAIS_DEV = {376: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_financeiro_como_esta', 377: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_cadastros_genericos', 378: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_gerador_natural_edicao', 379: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_audio_escopo_ativo', 380: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_pergunta_nao_confirmada', 381: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_confirmada', 382: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_cancelar', 383: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_versao', 384: 'test_whatsapp_modulos_regression.AuditoriaReal21.test_edicao_oficial_protegida'}
+_REGRESSOES_REAIS_DEV.update({385: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_financeiro_continuacao', 386: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_escopo_cliente_sem_comando', 387: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_escopo_completo_gerar', 388: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_gerador_composto_substituir', 389: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_gerador_composto_remover_desfazer', 390: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_gerador_sem_relatorio_inventado', 391: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_pdf_reenvio_natural', 392: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_pdf_isolamento_e_permissao', 393: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_pdf_fila_retentativa', 394: 'test_whatsapp_modulos_regression.AuditoriaReal59.test_status_cancelado'})
 
 def provar_regressao_real_dev(caso):
     """Allowlisted local assertions on a freshly initialized database, no user data."""

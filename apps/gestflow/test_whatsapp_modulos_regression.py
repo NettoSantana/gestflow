@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-21T13:22:55-03:00
-# Motivo: Regressões reais de edição oficial, voz, financeiro, cadastro e gerador.
+# Último recode: 2026-12-21T14:48:36-03:00
+# Motivo: Reproduzir dez regressões da auditoria real de 59 mensagens, com isolamento e transporte simulado.
 import copy
 import json
 import unittest
@@ -889,6 +889,186 @@ class AuditoriaReal21(unittest.TestCase):
             antes=self.oficial(f)
             f.conn.execute("UPDATE orcamentos SET status='cancelado' WHERE id=?",(antes["id"],)); f.conn.commit()
             self.assertIn("não pode ser editado",f.send("Editar"))
+
+
+class AuditoriaReal59(unittest.TestCase):
+    """Regressões da auditoria real de 59 mensagens; dados fictícios e transporte bloqueado."""
+
+    def quotes(self, f):
+        f.conn.executemany("INSERT INTO orcamentos(empresa_id,numero,cliente,status,data,valor_total) VALUES(?,?,?,?,?,?)", [
+            (1,"ORC-2026-0087","CLIENTE ALFA","aberto",f.today_s,"4200,00"),
+            (2,"ORC-2026-9999","CLIENTE PRIVADO","aberto",f.today_s,"9000,00")])
+        f.conn.commit()
+
+    def mock_ai(self, dados):
+        from io import BytesIO
+        return BytesIO(json.dumps({"status":"completed","output":[{"content":[
+            {"type":"output_text","text":json.dumps(dados,ensure_ascii=False)}]}]}).encode())
+
+    def campos_audio(self, **dados):
+        campos = dict.fromkeys("modulo tipo descricao valor pessoa categoria atividade referencia data forma documento cliente escopo pagamento prazo validade".split(),"")
+        campos.update(modulo="orcamentos",cliente="CLIENTE ALFA",**dados)
+        return campos
+
+    def test_financeiro_continuacao(self):
+        with ModFixture() as f:
+            self.quotes(f); f.finance_rows()
+            f.send("Mostre o orçamento ORC-2026-0087.")
+            self.assertIn("150,30",f.send("Quais são minhas contas a pagar?"))
+            total=f.count_table("financeiro_titulos")
+            for msg in ("E as contas a receber?","Agora as contas a receber","E agora títulos a receber?"):
+                resp=f.send(msg)
+                self.assertIn("500,50",resp)
+                self.assertNotIn("PRIVADO",resp)
+                self.assertNotIn("A pagar",resp)
+            self.assertEqual(f.count_table("financeiro_titulos"),total)
+
+    def test_escopo_cliente_sem_comando(self):
+        with ModFixture() as f:
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(a.urllib.request,"urlopen",return_value=self.mock_ai(self.campos_audio(escopo="Orçamento para CLIENTE ALFA."))):
+                resp=f.send_type("Quero fazer um orçamento para a CLIENTE ALFA.","text")
+            self.assertIn("Descreva o serviço",resp)
+            self.assertFalse(f.state()[1].get("escopo_fonte_original"))
+            self.assertIn("Escopo para revisão",f.send("TESTE HOMOLOGACAO GESTFLOW. Instalação de cinco luminárias industriais com inspeção visual. O material será fornecido pelo cliente."))
+            escopo=w.norm(f.state()[1]["escopo"])
+            self.assertIn("instalacao de cinco luminarias",escopo)
+            self.assertIn("material sera fornecido pelo cliente",escopo)
+            self.assertNotIn("orcamento para",escopo)
+            self.assertEqual(f.count(),0)
+
+    def test_escopo_completo_gerar(self):
+        with ModFixture() as f:
+            tecnico="manutenção preventiva de um painel elétrico industrial, incluindo limpeza interna, reaperto de conexões e inspeção visual dos componentes"
+            msg="Quero elaborar um orçamento para a CLIENTE ALFA referente à "+tecnico+". O valor será de R$ 2.850,00, pagamento faturado em 30 dias, execução em 2 dias úteis e validade da proposta de 15 dias. Identifique como TESTE HOMOLOGACAO GESTFLOW."
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(a.urllib.request,"urlopen",return_value=self.mock_ai(self.campos_audio(escopo=tecnico,valor="2850,00",pagamento="faturado em 30 dias",prazo="2 dias úteis",validade="15 dias"))):
+                token=f.send_type(msg,"text")
+            self.assertTrue(token.startswith("__WA_ORCAMENTO_IA__:"),token)
+            # Simulate a model response asking for an optional clarification, then the user asks to generate.
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(a.urllib.request,"urlopen",return_value=self.mock_ai({"tipo":"pergunta","texto":"Qual a tensão do painel?"})):
+                self.assertIn("tensão",a._wa_orcamento_ia_resolver(TEL,token.split(":",1)[1]))
+            token=f.send_type("Gerar escopo.","text")
+            self.assertTrue(token.startswith("__WA_ORCAMENTO_IA__:"),token)
+            resposta=a._wa_orcamento_ia_resolver(TEL,token.split(":",1)[1],candidato_auditoria="ESCOPO DE SERVIÇO. Substituição de componentes. "+tecnico)
+            self.assertIn("Escopo para revisão",resposta)
+            d=f.state()[1]; s=w.norm(d["escopo"])
+            for item in ("limpeza interna","reaperto de conexoes","inspecao visual","teste homologacao gestflow"):
+                self.assertIn(item,s)
+            for item in ("orcamento para","substituicao","valor sera","pagamento faturado"):
+                self.assertNotIn(item,s)
+            self.assertIn("Prévia do orçamento",f.send("8"))
+            self.assertEqual(tuple(f.state()[1][k] for k in ("valor","pagamento","prazo","validade")),("2.850,00","faturado em 30 dias","2 dias úteis","15 dias"))
+            self.assertEqual(f.count(),0)
+
+    def gerador_composto(self,f):
+        f.send("Gerador")
+        f.send("cliente CLIENTE ALFA; serviço: Limpeza com inspeção visual; prazo 5 dias; validade 20 dias; pagamento faturado em 30 dias; escopo: Limpeza interna com inspeção visual. Material fornecido pelo cliente.")
+        f.send("Inclua atividade: Limpeza interna e inspeção visual")
+        f.send("Inclua mão de obra: Eletricista; pessoas: 1; tempo: 2; unidade: hora; custo unitário: 100")
+        d=f.draft()["d"]
+        self.assertEqual(d["atividades"][0]["mao"][0]["custo_unitario"],100.0)
+        return copy.deepcopy(d)
+
+    def test_gerador_composto_substituir(self):
+        with ModFixture() as f:
+            antes=self.gerador_composto(f)
+            resp=f.send("Substitua a inspeção visual pelo teste de funcionamento. Mantenha o restante.")
+            d=f.draft()["d"]
+            self.assertEqual([w.norm(x["nome"]) for x in d["atividades"]],["limpeza interna","teste de funcionamento"])
+            self.assertEqual(d["atividades"][0]["mao"],antes["atividades"][0]["mao"])
+            self.assertFalse(d["atividades"][1]["mao"])
+            self.assertIn("Simulação parcial",resp)
+            self.assertFalse(f.draft()["assinatura"])
+            self.assertIn("limpeza interna",w.norm(d["escopo"]))
+            self.assertNotIn("inspecao visual",w.norm(d["escopo"]))
+            f.send("GERAR ORÇAMENTO");self.assertEqual(f.count(),0)
+
+    def test_gerador_composto_remover_desfazer(self):
+        with ModFixture() as f:
+            antes=self.gerador_composto(f)
+            f.send("Retire apenas a inspeção visual.")
+            d=f.draft()["d"]
+            self.assertEqual([w.norm(x["nome"]) for x in d["atividades"]],["limpeza interna"])
+            self.assertEqual(d["atividades"][0]["mao"],antes["atividades"][0]["mao"])
+            self.assertNotIn("inspecao visual",w.norm(d["escopo"]))
+            self.assertIn("limpeza interna",w.norm(d["escopo"]))
+            f.send("VOLTAR")
+            self.assertEqual(f.draft()["d"],antes)
+            self.assertEqual(f.count(),0)
+
+    def test_gerador_sem_relatorio_inventado(self):
+        with ModFixture() as f:
+            f.send("Gerador")
+            msg="TESTE HOMOLOGACAO GESTFLOW. Cliente CLIENTE ALFA. Limpeza interna de um painel elétrico, com inspeção visual. Material fornecido pelo cliente. Um eletricista, 2 horas, custo R$ 100 por hora. Pagamento faturado em 30 dias, prazo 5 dias úteis, validade 20 dias."
+            dados=self.campos_gerador()
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(w.urllib.request,"urlopen",return_value=self.mock_ai(dados)):
+                f.send(msg)
+            d=f.draft()["d"]; s=w.norm(d["escopo"])
+            self.assertIn("limpeza interna de um painel eletrico",s)
+            self.assertIn("inspecao visual",s)
+            self.assertIn("material fornecido pelo cliente",s)
+            self.assertNotIn("relatorio",s)
+            self.assertNotIn("nao inclui reparos",s)
+            self.assertNotIn("100 por hora",s)
+            self.assertEqual(d["atividades"][0]["mao"][0]["custo_unitario"],100.0)
+            self.assertEqual(f.count(),0)
+
+    def campos_gerador(self):
+        return dict(cliente="CLIENTE ALFA",tipo_servico="Limpeza interna e inspeção visual",prazo="5 dias úteis",validade="20 dias",forma_pagamento="faturado em 30 dias",
+                    escopo="Limpeza interna do painel com inspeção visual. Emitir relatório técnico. Não inclui reparos.",
+                    atividades=[dict(nome="Limpeza interna e inspeção visual",descricao="",quantidade=1,material=[],adicional=[],custo=[],mao=[dict(funcao="Eletricista",pessoas=1,tempo=2,unidade="hora",custo_unitario=100)])])
+
+    def test_pdf_reenvio_natural(self):
+        with ModFixture() as f:
+            self.quotes(f)
+            for msg in ("Reenvie o PDF do orçamento ORC-2026-0087 para mim.","PDF ORC-2026-0087","Envie o PDF 0087"):
+                self.assertEqual(f.send(msg),"__WA_ORCAMENTO_CONSULTA_PDF__:1")
+            f.send("Mostre o orçamento ORC-2026-0087.")
+            self.assertEqual(f.send("PDF"),"__WA_ORCAMENTO_CONSULTA_PDF__:1")
+            self.assertNotIn("__WA_",f.send("O PDF do orçamento 0087 já foi enviado? Apenas informe, sem enviar nada."))
+            self.assertNotIn("__WA_",f.send("Envie o PDF do orçamento ORC-2026-0087 para o cliente."))
+            self.assertEqual(f.count(),2)
+
+    def test_pdf_isolamento_e_permissao(self):
+        with ModFixture() as f:
+            self.quotes(f)
+            self.assertNotIn("__WA_",f.send("PDF ORC-2026-9999"))
+            self.assertNotIn("CLIENTE PRIVADO",f.send("PDF ORC-2026-9999"))
+            def job(oid,recipient=TEL):
+                return dict(identity=json.dumps(f.key),origin=TEL,recipient=recipient,kind="orc_pdf",payload=json.dumps({"id":oid}))
+            self.assertTrue(a._wa_outbox_autorizado(job(1)))
+            self.assertFalse(a._wa_outbox_autorizado(job(2)))
+            self.assertFalse(a._wa_outbox_autorizado(job(1,"5511888888888")))
+            f.conn.execute("UPDATE empresas SET modulos_ativos=? WHERE id=1",(json.dumps({"orcamentos":False}),));f.conn.commit()
+            self.assertFalse(a._wa_outbox_autorizado(job(1)))
+            with patch.object(a,"_upload_pdf_whatsapp",side_effect=AssertionError("unauthorized upload")):
+                self.assertFalse(a._wa_outbox_enviar(job(1))[0])
+
+    def test_pdf_fila_retentativa(self):
+        with ModFixture() as f:
+            self.quotes(f)
+            job=dict(identity=json.dumps(f.key),origin=TEL,recipient=TEL,kind="orc_pdf",payload=json.dumps({"id":1}))
+            with patch.object(a,"_gerar_pdf_whatsapp_modulo",return_value=(b"%PDF-1.4 ficticio","orc.pdf")) as render, patch.object(a,"_upload_pdf_whatsapp",return_value=(True,"ok","MEDIA",{})), patch.object(a,"enviar_payload_whatsapp",side_effect=[(False,"rate",{"error":{"code":131056}}),(True,"ok",{"messages":[{"id":"MID"}]})]) as send:
+                self.assertEqual(a._wa_outbox_enviar(job)[2]["error"]["code"],131056)
+                self.assertTrue(a._wa_outbox_enviar(job)[0])
+                self.assertEqual(render.call_count,2)
+                self.assertEqual(render.call_args.args[0],"orcamento")
+                self.assertEqual(render.call_args.args[1]["id"],1)
+                self.assertEqual(send.call_args.args[0],TEL)
+                self.assertEqual(send.call_args.kwargs["tipo"],"document")
+            self.assertEqual(f.count(),2)
+
+    def test_status_cancelado(self):
+        with ModFixture() as f:
+            self.assertIn("Nenhum rascunho ativo",f.send("Qual o status do meu rascunho?"))
+            f.start()
+            antes=f.state()
+            self.assertIn("pendente",f.send("Qual o status do meu rascunho?"))
+            self.assertEqual(f.state(),antes)
+            f.send("Cancelar")
+            self.assertIn("Nenhum rascunho ativo",f.send("Qual o status do meu rascunho?"))
+            f.generator(); f.send("CANCELAR")
+            self.assertIn("Nenhum rascunho ativo",f.send("Qual o status do meu rascunho?"))
+            self.assertEqual(f.count(),0)
 
 
 if __name__=="__main__":
