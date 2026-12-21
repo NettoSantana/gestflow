@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_modulos.py
-# Último recode: 2026-12-21T14:45:38-03:00
-# Motivo: Reconhecer continuação de consulta financeira; preservar composição de atividade remanescente e exigir custo da atividade nova.
+# Último recode: 2026-12-21T15:24:41-03:00
+# Motivo: permitir edição composta com qualificador técnico compartilhado comprovado no escopo, sem redistribuir custos.
 """Interpret only explicit, unambiguous operations. Unknown fields are not filled by guesses."""
 import copy
 import re
@@ -253,12 +253,24 @@ def campos(m, texto, antes, hoje):
                 composto = None
                 if not re.fullmatch(alvo_pat, nome_normal):
                     # Only split an explicit conjunction. Never discard costs for the retained activity.
-                    sufixo = re.fullmatch(r"(.+?)\s*[, ]+?(?:e|com)\s+"+alvo_pat, nome_normal)
+                    sufixo = re.fullmatch(r"(.+?)\s*[, ]+?(?:e|com)\s+"+alvo_pat+
+                                          r"(?:\s+((?:de|do|da|dos|das)\s+[^,.;!?]+))?", nome_normal)
                     prefixo = re.fullmatch(alvo_pat+r"\s*[, ]+?(?:e|com)\s+(.+)", nome_normal)
                     resto = sufixo or prefixo
                     if not resto:
                         raise ValueError("atividade composta ambígua")
                     composto = nome_original[resto.start(1):resto.end(1)].strip(" ,.")
+                    if sufixo and sufixo.group(2):
+                        complemento = nome_original[sufixo.start(2):sufixo.end(2)]
+                        equipamento = re.sub(r"^(?:de|do|da|dos|das)\s+", "", norm(complemento))
+                        # Só transfira o qualificador compartilhado se o texto técnico
+                        # confirmar explicitamente o objeto da atividade remanescente.
+                        comprovacao = (r"(?<!\w)" + re.escape(norm(composto)) +
+                                       r"\s+(?:de|do|da|dos|das)(?:\s+(?:um|uma|uns|umas))?\s+" +
+                                       re.escape(equipamento) + r"(?!\w)")
+                        if not equipamento or not re.search(comprovacao, norm(atual)):
+                            raise ValueError("qualificador de atividade ambíguo")
+                        composto += " " + complemento
                     if not composto or any(x is not antigo and norm(x.get("nome","")) == norm(composto) for x in atividades):
                         raise ValueError("atividade composta ambígua")
                 if len(partes) == 2:
@@ -295,8 +307,8 @@ def campos(m, texto, antes, hoje):
                         linha = orig[ini:fim]
                         if re.sub(r"\b(?:do|da)\b","de",norm(linha).strip(" -•:")) == alvo:
                             orig = orig[:ini] + orig[min(fim+1,len(orig)):]
-                        elif re.search(r"(?i)\s+(?:e|com)\s+$", orig[ini:achado.start()]) and not orig[achado.end():fim].strip():
-                            inicio = ini + re.search(r"(?i)\s+(?:e|com)\s+$",orig[ini:achado.start()]).start()
+                        elif re.search(r"(?i)(?:,\s*|\s+)(?:e|com)\s+$", orig[ini:achado.start()]) and not orig[achado.end():fim].strip():
+                            inicio = ini + re.search(r"(?i)(?:,\s*|\s+)(?:e|com)\s+$",orig[ini:achado.start()]).start()
                             orig = orig[:inicio]+orig[achado.end():]
                         else:
                             raise ValueError("escopo ambíguo")
