@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/app.py
-# Último recode: 2026-12-21T14:45:38-03:00
-# Motivo: Separar dados técnicos e comerciais da fonte de escopo; permitir PDF de orçamento existente só ao solicitante autorizado pela fila.
+# Último recode: 2026-12-22T04:37:48-03:00
+# Motivo: transportar listas e botões do menu de operações pela fila existente.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -2334,6 +2334,9 @@ def _texto_mensagem_whatsapp(mensagem: dict[str, Any]) -> str:
         interativo = mensagem.get("interactive") or {}
         resposta_botao = interativo.get("button_reply") or {}
         resposta_lista = interativo.get("list_reply") or {}
+        escolha = str(resposta_botao.get("id") or resposta_lista.get("id") or "")
+        if escolha.startswith(("gf-op:","gf-main:")):
+            return escolha
         return str(
             resposta_botao.get("title")
             or resposta_botao.get("id")
@@ -4738,6 +4741,12 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             continue
         mensagem = wa_agentes.processar(sys.modules[__name__],remetente,chave,entrada)
         if not mensagem or not _wa_vinculo_resposta_autorizada(remetente,chave):
+            continue
+        if mensagem.startswith(wa_agentes.operacoes.PREFIXO):
+            conteudo = json.loads(mensagem[len(wa_agentes.operacoes.PREFIXO):])
+            with conectar_db() as conn:
+                wa_outbox.enqueue(conn, entrada[3], event_id, remetente, chave,
+                                  [(remetente,"interactive",conteudo)])
             continue
         acao_pdf = ""
         anexo_modulo = None
@@ -50216,6 +50225,15 @@ def _wa_outbox_validar_vinculo(row):
         return False
     if row["kind"] == "text":
         return destino == origem
+    if row["kind"] == "interactive":
+        if destino != origem:
+            return False
+        with conectar_db() as conn:
+            try:
+                c = wa_agentes.Contexto(sys.modules[__name__],conn,origem,chave)
+                return wa_agentes.operacoes.autorizar_envio(c,json.loads(row["payload"]))
+            except (PermissionError,ValueError,KeyError,TypeError):
+                return False
     if row["kind"] in ("os_pdf", "orc_pdf", "gerador_image"):
         if destino != origem:
             return False

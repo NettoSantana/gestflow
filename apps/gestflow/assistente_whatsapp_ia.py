@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-21T20:41:04-03:00
-# Motivo: Segregar a equipe literal das atividades técnicas e expor novas provas de regressão.
+# Último recode: 2026-12-22T04:37:48-03:00
+# Motivo: integrar menu de operações, escolhas e provas DEV sem substituir o roteador existente.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -10,6 +10,7 @@ import assistente_financeiro as financeiro
 import assistente_os as ordem
 import painel_orcamento_whatsapp as painel
 import assistente_modulos as modulos
+import assistente_operacoes as operacoes
 import copy
 
 transacao = contextvars.ContextVar("wa_transacao", default=None)
@@ -174,6 +175,7 @@ MENU = """*GestFlow • Assistente*
 5 · Gerador de orçamentos
 6 · Contas a pagar
 7 · Contas a receber
+8 · Operações (criar, editar, visualizar, excluir)
 
 Envie um número ou diga o que deseja fazer."""
 MENU_OS = """*Ordens de serviço*
@@ -1118,8 +1120,8 @@ class Contexto:
         info = self.info
         if alvo:
             entidade, ref = alvo
-            tabela = {"titulo":"financeiro_titulos","os":"ordens_servico",**cadastro.TIPOS}[entidade]
-            modulo = "financeiro" if entidade=="titulo" else tabela
+            tabela = {"titulo":"financeiro_titulos","os":"ordens_servico","gerador":"orcamentos",**cadastro.TIPOS}[entidade]
+            modulo = "financeiro" if entidade=="titulo" else "gerador_orcamentos" if entidade=="gerador" else tabela
             self.exigir(modulo,"editar")
             self.travar()
             if entidade=="os" and ref.startswith("os-"):
@@ -1134,7 +1136,15 @@ class Contexto:
         if not row:
             return "Registro não localizado nesta empresa.",None
         atual = dict(row)
-        if entidade=="titulo":
+        dados_gerador = None
+        if entidade=="gerador":
+            self.exigir("orcamentos","editar")
+            dados_gerador = self.a.buscar_orcamento_gerador_dados(atual["id"])
+            if not dados_gerador or not operacoes.pode_excluir_ou_editar_gerador(self,atual):
+                return "Orçamento do gerador protegido ou vinculado; use o painel.",None
+            campos = {"prazo":"prazo_entrega","forma_pagamento":"forma_pagamento","validade":"validade"}
+            parser = "gerador"
+        elif entidade=="titulo":
             if atual["status"] not in ("aberto","vencido") or atual.get("origem")!="manual" or atual.get("origem_id"):
                 return "Somente títulos manuais em aberto podem ser editados aqui. Use o painel para os demais.",None
             campos = {"descricao":"descricao","pessoa":"pessoa","valor":"valor","data":"data_vencimento",
@@ -1148,14 +1158,14 @@ class Contexto:
         else:
             if norm(atual["status"])!="ativo":
                 return "Cadastro inativo; use o painel.",None
-            # Do not alter identifiers, employment, prices, units, tax or composition links.
+            # Only explicit metadata/sale price; no stock, tax, employment or cost composition changes.
             editaveis = {"cliente":"telefone email cidade","fornecedor":"telefone email cidade observacoes",
                          "funcionario":"telefone email cidade observacoes",
-                         "produto":"observacoes","servico":"observacoes"}
+                         "produto":"observacoes preco_venda","servico":"observacoes valor_venda"}
             campos = {k:k for k in editaveis[entidade].split()}
             parser = "cadastro"
         campos = {k:v for k,v in campos.items() if v in atual}
-        assinatura = hashlib.sha256(json.dumps(atual,sort_keys=True,default=str,ensure_ascii=False).encode()).hexdigest()
+        assinatura = hashlib.sha256(json.dumps([atual,dados_gerador] if entidade=="gerador" else atual,sort_keys=True,default=str,ensure_ascii=False).encode()).hexdigest()
         if alvo:
             self.salvar(dict(m="mod_edicao",entidade=entidade,tabela=tabela,modulo=modulo,id=atual["id"],snapshot=assinatura,d={},hist=[]))
             return "*Edição de "+entidade+" #"+str(atual["id"])+"*\nCampos permitidos: "+", ".join(campos)+"\nAjuste os dados e digite CONFIRMAR EDIÇÃO após conferir a prévia. CANCELAR descarta.",None
@@ -1177,7 +1187,19 @@ class Contexto:
             patch = {campos[k]:v for k,v in alteracoes.items()}
             token=transacao.set(Unidade(self.conn))
             try:
-                if entidade=="titulo":
+                if entidade=="gerador":
+                    # Commercial-only edits: preserve all cost composition/item rows and audit history.
+                    gerador_patch={k:v for k,v in alteracoes.items()}
+                    novo_gerador=dict(dados_gerador,**gerador_patch)
+                    cols=", ".join(k+"=?" for k in patch)
+                    atualizado=self.a.agora_empresa().isoformat(timespec="seconds")
+                    self.conn.execute(f"UPDATE orcamentos SET {cols},versao=COALESCE(versao,1)+1,atualizado_em=? WHERE id=? AND empresa_id=?",
+                                      (*patch.values(),atualizado,atual["id"],self.eid))
+                    cols=", ".join(k+"=?" for k in gerador_patch)
+                    self.conn.execute(f"UPDATE orcamento_gerador_dados SET {cols},atualizado_em=? WHERE orcamento_id=? AND empresa_id=?",
+                                      (*gerador_patch.values(),atualizado,atual["id"],self.eid))
+                    self.a.registrar_historico_gerador_db(atual["id"],dados_gerador,novo_gerador)
+                elif entidade=="titulo":
                     if not self.a.atualizar_financeiro_titulo_db(atual["id"],dict(atual,**patch),"Edição confirmada pelo WhatsApp"):
                         raise ValueError("título indisponível")
                 else:
@@ -1218,6 +1240,27 @@ class Contexto:
                     raise ValueError("campo")
                 if "valor" in delta:
                     delta["valor"]=self.a._formatar_decimal_brl(self.a._decimal_moeda(modulos.moeda_validada(delta["valor"],positivo=True)))
+                for k in ("preco_venda","valor_venda"):
+                    if k in delta:
+                        if entidade=="servico" and self.a.normalizar_tipo_contratacao_servico(atual.get("tipo_contratacao"))!="valor_fixo":
+                            raise ValueError("serviço sem preço fixo")
+                        delta[k]=self.a._formatar_decimal_brl(self.a._decimal_moeda(modulos.moeda_validada(delta[k],positivo=True)))
+                if entidade=="gerador":
+                    from datetime import timedelta
+                    for k,v in delta.items():
+                        if len(str(v))>250:
+                            raise ValueError("campo")
+                    if "validade" in delta:
+                        parsed=self.a._wa_orcamento_validade(delta["validade"])
+                        if not parsed:
+                            raise ValueError("validade")
+                        dia=parsed[1]
+                        if isinstance(dia,timedelta):
+                            from datetime import date
+                            dia=date.fromisoformat(atual["data"])+dia
+                        if dia<self.a.hoje_empresa():
+                            raise ValueError("validade expirada")
+                        delta["validade"]=parsed[0]
                 if "email" in delta and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",delta["email"]):
                     raise ValueError("e-mail")
                 if "telefone" in delta and not 8<=len(re.sub(r"\D","",delta["telefone"]))<=15:
@@ -1289,6 +1332,15 @@ class Contexto:
             if not api:
                 return "Áudio indisponível. Envie texto.", None
             texto = a._wa_audio_transcrever(mid, phone, api)
+        if tipo == "interactive" and texto.startswith("gf-main:"):
+            if m != "menu" or operacoes.carregar(self) or not re.fullmatch(r"gf-main:[1-8]",texto):
+                return "Menu expirado. Envie MENU.",None
+            texto,tipo=texto.rsplit(":",1)[1],"text"
+        if tipo == "interactive" and texto.startswith("gf-op:"):
+            tipo="text"
+        escolha_operacao=operacoes.tratar(self,texto,tipo)
+        if escolha_operacao is not None:
+            return escolha_operacao
         t = norm(texto).strip("!?. ")
         if tipo == "text" and (m in MODS or m == "mod_edicao" or self.info.get("fluxo_suspenso")):
             # Natural navigation is interpreted before fields, including suspended drafts.
@@ -2622,6 +2674,7 @@ _REGRESSOES_REAIS_DEV.update({385: 'test_whatsapp_modulos_regression.AuditoriaRe
 _REGRESSOES_REAIS_DEV.update({i: f"test_whatsapp_modulos_regression.ExtensaoModulos.test_{i}" for i in range(395,461)})
 _REGRESSOES_REAIS_DEV.update({461: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_os_em_aberto', 462: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_busca_cadastro_nominal', 463: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_cidade_sem_copula_ou_uf', 464: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_gerador_qualificador_generico', 465: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_prazo_os_dias_uteis', 466: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_lancar_conta_natural'})
 _REGRESSOES_REAIS_DEV.update({467: "test_whatsapp_modulos_regression.AuditoriaReal33.test_real_gerador_equipe_recurso", 468: "test_whatsapp_modulos_regression.AuditoriaReal33.test_real_previa_financeira_incompleta"})
+_REGRESSOES_REAIS_DEV.update({469: 'test_whatsapp_operacoes.Operacoes.test_categoria_por_lista', 470: 'test_whatsapp_operacoes.Operacoes.test_cliente_criar', 471: 'test_whatsapp_operacoes.Operacoes.test_cliente_editar', 472: 'test_whatsapp_operacoes.Operacoes.test_cliente_excluir', 473: 'test_whatsapp_operacoes.Operacoes.test_cliente_visualizar', 474: 'test_whatsapp_operacoes.Operacoes.test_confirmar_com_botao', 475: 'test_whatsapp_operacoes.Operacoes.test_exclusao_cancelar', 476: 'test_whatsapp_operacoes.Operacoes.test_exclusao_concorrencia', 477: 'test_whatsapp_operacoes.Operacoes.test_exclusao_gerador_vinculado', 478: 'test_whatsapp_operacoes.Operacoes.test_exclusao_pago', 479: 'test_whatsapp_operacoes.Operacoes.test_exclusao_replay', 480: 'test_whatsapp_operacoes.Operacoes.test_fila_envio_real_mock', 481: 'test_whatsapp_operacoes.Operacoes.test_fila_interativa_autorizacao', 482: 'test_whatsapp_operacoes.Operacoes.test_fornecedor_criar', 483: 'test_whatsapp_operacoes.Operacoes.test_fornecedor_editar', 484: 'test_whatsapp_operacoes.Operacoes.test_fornecedor_excluir', 485: 'test_whatsapp_operacoes.Operacoes.test_fornecedor_visualizar', 486: 'test_whatsapp_operacoes.Operacoes.test_funcionario_criar', 487: 'test_whatsapp_operacoes.Operacoes.test_funcionario_editar', 488: 'test_whatsapp_operacoes.Operacoes.test_funcionario_excluir', 489: 'test_whatsapp_operacoes.Operacoes.test_funcionario_visualizar', 490: 'test_whatsapp_operacoes.Operacoes.test_gerador_criar', 491: 'test_whatsapp_operacoes.Operacoes.test_gerador_editar', 492: 'test_whatsapp_operacoes.Operacoes.test_gerador_excluir', 493: 'test_whatsapp_operacoes.Operacoes.test_gerador_visualizar', 494: 'test_whatsapp_operacoes.Operacoes.test_isolamento_busca', 495: 'test_whatsapp_operacoes.Operacoes.test_menu_expirado', 496: 'test_whatsapp_operacoes.Operacoes.test_menu_transporte', 497: 'test_whatsapp_operacoes.Operacoes.test_orcamento_criar', 498: 'test_whatsapp_operacoes.Operacoes.test_orcamento_editar', 499: 'test_whatsapp_operacoes.Operacoes.test_orcamento_excluir', 500: 'test_whatsapp_operacoes.Operacoes.test_orcamento_previa_opcoes', 501: 'test_whatsapp_operacoes.Operacoes.test_orcamento_visualizar', 502: 'test_whatsapp_operacoes.Operacoes.test_os_criar', 503: 'test_whatsapp_operacoes.Operacoes.test_os_editar', 504: 'test_whatsapp_operacoes.Operacoes.test_os_excluir', 505: 'test_whatsapp_operacoes.Operacoes.test_os_visualizar', 506: 'test_whatsapp_operacoes.Operacoes.test_pagar_criar', 507: 'test_whatsapp_operacoes.Operacoes.test_pagar_editar', 508: 'test_whatsapp_operacoes.Operacoes.test_pagar_excluir', 509: 'test_whatsapp_operacoes.Operacoes.test_pagar_visualizar', 510: 'test_whatsapp_operacoes.Operacoes.test_paginacao_sem_saltar', 511: 'test_whatsapp_operacoes.Operacoes.test_payload_limites', 512: 'test_whatsapp_operacoes.Operacoes.test_permissao_revogada', 513: 'test_whatsapp_operacoes.Operacoes.test_produto_criar', 514: 'test_whatsapp_operacoes.Operacoes.test_produto_editar', 515: 'test_whatsapp_operacoes.Operacoes.test_produto_excluir', 516: 'test_whatsapp_operacoes.Operacoes.test_produto_visualizar', 517: 'test_whatsapp_operacoes.Operacoes.test_rascunho_preservado', 518: 'test_whatsapp_operacoes.Operacoes.test_receber_criar', 519: 'test_whatsapp_operacoes.Operacoes.test_receber_editar', 520: 'test_whatsapp_operacoes.Operacoes.test_receber_excluir', 521: 'test_whatsapp_operacoes.Operacoes.test_receber_visualizar', 522: 'test_whatsapp_operacoes.Operacoes.test_servico_criar', 523: 'test_whatsapp_operacoes.Operacoes.test_servico_editar', 524: 'test_whatsapp_operacoes.Operacoes.test_servico_excluir', 525: 'test_whatsapp_operacoes.Operacoes.test_servico_visualizar', 526: 'test_whatsapp_operacoes.Operacoes.test_sugestao_antiga', 527: 'test_whatsapp_operacoes.Operacoes.test_webhook_preserva_id'})
 
 def provar_regressao_real_dev(caso):
     """Allowlisted local assertions on a freshly initialized database, no user data."""
@@ -2811,6 +2864,8 @@ def processar(a, tel, chave, entrada):
             c = Contexto(a, conn, tel, chave)
             session.update(c.sess)
             msg, g = c.executar(*entrada)
+            if not g:
+                msg = operacoes.sugestoes(c,msg)
     except PermissionError:
         return "Acesso indisponível. Confira o vínculo e as permissões da empresa."
     except Exception as exc:
@@ -2822,7 +2877,7 @@ def processar(a, tel, chave, entrada):
         resumo = {k: float(g[k]) for k in campos}
         msg = "\n".join(f"{k} · {painel.br(v)}" for k,v,_ in painel.linhas(g)) + "\n" + msg
         return "__WA_MODULO_PREVIA__:" + json.dumps({"msg":msg,"g":resumo},ensure_ascii=False)
-    return msg
+    return operacoes.serializar(msg)
 
 
 def local(exc):
