@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_operacoes.py
-# Último recode: 2026-12-22T09:38:51-03:00
-# Motivo: Reproduzir menu principal vencido com nova sessão de operações e preservar proteção após expiração.
+# Último recode: 2026-12-22T20:33:40-03:00
+# Motivo: Comprovar CRUD sequencial dos dez módulos pelo MENU, botão e número, retorno após gravação e confirmação do Gerador.
 import json
 import unittest
 from datetime import timedelta
@@ -56,15 +56,27 @@ def nav(f,mod,acao):
     choose(f,mod)
     return choose(f,acao)
 
+def nav_menu(f,mod,acao,numero=False):
+    """Entrar pelo MENU oferecido ao usuário, não pelo atalho OPERAÇÕES."""
+    f.send("MENU")
+    principal={"orcamento":1,"os":3,"gerador":5,"pagar":6,"receber":7}.get(mod,4)
+    resp=f.send(str(principal)) if numero else f.send_type("gf-main:"+str(principal),"interactive")
+    if mod in op.CADASTROS:
+        resp=choose(f,mod,numero)
+    assert state(f)["passo"]=="acao" and state(f)["mod"]==mod,resp
+    assert [r[0] for r in state(f)["opcoes"][:4]]==list(op.ACOES),resp
+    return choose(f,acao,numero)
+
+
 def registro(f,mod,oid):
     tab=op.MODULOS[mod][1]
     row=f.conn.execute(f"SELECT * FROM {tab} WHERE empresa_id=1 AND id=?",(oid,)).fetchone()
     return dict(row) if row else None
 
-def criar(f,mod):
+def criar(f,mod,navegar=nav):
     tab=op.MODULOS[mod][1]
     antes=f.count_table(tab)
-    nav(f,mod,"criar")
+    navegar(f,mod,"criar")
     if mod in ("os","orcamento","gerador"):
         choose(f,"cliente:1")
     for msg in CRIAR[mod]:
@@ -217,13 +229,13 @@ class Operacoes(unittest.TestCase):
         row={"type":"interactive","interactive":{"list_reply":{"id":"gf-op:"+"a"*24+":1","title":"Outro título"}}}
         self.assertEqual(a._texto_mensagem_whatsapp(row),row["interactive"]["list_reply"]["id"])
 
-def ciclo_completo(f, mod, oid, before):
+def ciclo_completo(f, mod, oid, before, navegar=nav):
     """Comprova o mesmo registro por seleção, edição, releitura e exclusão."""
     tab=op.MODULOS[mod][1]
     outros=lambda: [tuple(r) for r in f.conn.execute(
         f"SELECT * FROM {tab} WHERE id<>? ORDER BY id",(oid,))]
     preservados=outros()
-    nav(f,mod,"visualizar")
+    navegar(f,mod,"visualizar")
     resp=choose(f,"id:"+str(oid))
     assert "#"+str(oid) in resp, resp
     assert registro(f,mod,oid)==before
@@ -235,7 +247,7 @@ def ciclo_completo(f, mod, oid, before):
     assert "atualizado" in choose(f,"confirmar").lower()
     alterado=registro(f,mod,oid)
     assert alterado[col]==esperado, (col,alterado[col],esperado)
-    nav(f,mod,"visualizar")
+    navegar(f,mod,"visualizar")
     resp=choose(f,"id:"+str(oid))
     assert esperado in resp, resp
     assert registro(f,mod,oid)==alterado
@@ -243,7 +255,7 @@ def ciclo_completo(f, mod, oid, before):
     assert registro(f,mod,oid)==alterado
     choose(f,"voltar")
     assert registro(f,mod,oid)==alterado, "Cancelamento alterou o registro"
-    nav(f,mod,"excluir")
+    navegar(f,mod,"excluir")
     assert "Confirmar exclusão" in choose(f,"id:"+str(oid))
     assert registro(f,mod,oid)==alterado
     st=state(f)
@@ -254,7 +266,7 @@ def ciclo_completo(f, mod, oid, before):
     assert "expirada" in f.send_type(clique,"interactive")
     assert registro(f,mod,oid)==restou
     assert outros()==preservados, "Outro registro foi alterado"
-    nav(f,mod,"visualizar")
+    navegar(f,mod,"visualizar")
     choose(f,"buscar")
     resp=f.send(str(oid))
     if restou is None:
@@ -267,7 +279,7 @@ def ciclo_completo(f, mod, oid, before):
 def criar_teste(mod,acao):
     def teste(self):
         with ModFixture() as f:
-            oid,cmd=criar(f,mod)
+            oid,cmd=criar(f,mod,nav_menu)
             before=registro(f,mod,oid)
             self.assertIsNotNone(before)
             if acao=="criar":
@@ -275,9 +287,9 @@ def criar_teste(mod,acao):
                 self.assertEqual(registro(f,mod,oid),before)
                 return
             if acao=="excluir":
-                ciclo_completo(f,mod,oid,before)
+                ciclo_completo(f,mod,oid,before,nav_menu)
                 return
-            nav(f,mod,acao)
+            nav_menu(f,mod,acao)
             resp=choose(f,"id:"+str(oid))
             if acao=="visualizar":
                 self.assertIn("#"+str(oid),resp)
@@ -546,3 +558,75 @@ class OperacoesReal(unittest.TestCase):
             self.assertEqual(state(f)["passo"],"cadastros")
             choose(f,"fornecedor",numero=True)
             self.assertEqual(state(f)["mod"],"fornecedor")
+
+
+class CrudMenuPrincipal(unittest.TestCase):
+    def test_ciclo_completo_pelo_menu_todos_modulos(self):
+        for mod in CRIAR:
+            for numero in (False,True):
+                with self.subTest(mod=mod,entrada="número" if numero else "botão"), ModFixture() as f:
+                    navegar=lambda x,m,a: nav_menu(x,m,a,numero)
+                    oid,_=criar(f,mod,navegar)
+                    ciclo_completo(f,mod,oid,registro(f,mod,oid),navegar)
+
+    def test_gerador_atalho_nao_vira_equipamento(self):
+        with ModFixture() as f:
+            resp=f.send("Novo orçamento pelo gerador")
+            self.assertIn("Escolha o cliente",resp)
+            self.assertEqual(state(f)["mod"],"gerador")
+            self.assertEqual(f.count(),0)
+            self.assertFalse(f.draft().get("d"))
+            resp=choose(f,"cliente:1")
+            self.assertIn("CLIENTE ALFA",resp)
+            self.assertEqual(f.draft()["d"],{"cliente":"CLIENTE ALFA"})
+
+    def test_gerador_confirmacao_preserva_previa_grafico_e_estado(self):
+        with ModFixture() as f:
+            nav_menu(f,"gerador","criar"); choose(f,"cliente:1")
+            for msg in CRIAR["gerador"][:-1]:
+                f.send(msg)
+            resp=w.processar(a,TEL,f.key,(CRIAR["gerador"][-1],"text","100","000"))
+            self.assertTrue(resp.startswith("__WA_MODULO_PREVIA__:"),resp)
+            dados=json.loads(resp.split(":",1)[1])
+            self.assertIn("Total R$",dados["msg"])
+            self.assertIn("5 dias",dados["msg"])
+            self.assertGreater(dados["g"]["custo_total"],0)
+            self.assertEqual(f.count(),0)
+            payload=dados["opcoes"]
+            self.assertEqual(payload["type"],"button")
+            self.assertTrue(a._wa_outbox_autorizado(dict(kind="interactive",payload=json.dumps(payload),
+                identity=json.dumps(f.key),origin=TEL,recipient=TEL)))
+            antigo=payload["action"]["buttons"][0]["reply"]["id"]
+            f.send("prazo 7 dias")
+            self.assertIn("expirada",f.send_type(antigo,"interactive"))
+            self.assertEqual(f.count(),0)
+            resp=w.processar(a,TEL,f.key,("CONTINUAR","text","101","000"))
+            dados=json.loads(resp.split(":",1)[1])
+            self.assertIn("7 dias",dados["msg"])
+            self.assertIn("__WA_ORCAMENTO_CRIADO__",choose(f,"GERAR ORÇAMENTO"))
+            self.assertEqual(f.count(),1)
+
+    def test_financeiro_resumo_e_voltar_menu(self):
+        with ModFixture() as f:
+            f.finance_rows()
+            f.send("MENU"); f.send_type("gf-main:2","interactive")
+            self.assertEqual(state(f)["passo"],"financeiro")
+            self.assertIn("A pagar",choose(f,"resumo"))
+            choose(f,"pagar")
+            self.assertEqual(state(f)["mod"],"pagar")
+            choose(f,"voltar"); self.assertIn("GestFlow • Assistente",choose(f,"sair"))
+
+    def test_lista_identifica_id_e_confirmacao_volta_modulo(self):
+        with ModFixture() as f:
+            nav_menu(f,"cliente","criar")
+            resp=f.send("nome Cliente Fictício; cidade Salvador; email teste@example.invalid")
+            sugestao(f,resp)
+            resp=choose(f,"CONFIRMAR CADASTRO")
+            oid=f.conn.execute("SELECT max(id) FROM clientes WHERE empresa_id=1").fetchone()[0]
+            self.assertIn("ID "+str(oid),resp)
+            self.assertEqual(state(f)["passo"],"acao")
+            resp=choose(f,"visualizar")
+            self.assertIn("#"+str(oid),resp)
+            resp=choose(f,"id:"+str(oid))
+            self.assertIn("teste@example.invalid",resp)
+            self.assertIn("Salvador",resp)

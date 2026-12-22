@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-21T21:18:00-03:00
-# Motivo: Provar consultas naturais de cadastro, status e filtro nominal.
+# Último recode: 2026-12-22T20:31:22-03:00
+# Motivo: Percorrer a nova entrada guiada nos cenários de retomada e preservação, mantendo todas as asserções.
 import copy
 import json
 import unittest
@@ -676,7 +676,7 @@ class AuditoriaRealMAIN22(unittest.TestCase):
     def _menu_com_rascunho(self, opcao, titulo, consulta, espera):
         with ModFixture() as f:
             self._dados(f)
-            f.send("MENU"); f.send("2")
+            f.send("MENU"); f.send("2"); f.send("4")  # Financeiro → Outros lançamentos.
             original, registros = copy.deepcopy(f.draft()), self._registros(f)
             self.assertEqual(original["m"], "lancamento")
             f.send("MENU")
@@ -700,8 +700,9 @@ class AuditoriaRealMAIN22(unittest.TestCase):
     def test_real19_retomar_sem_segundo_continuar(self):
         with ModFixture() as f:
             self._dados(f)
-            f.send("MENU"); f.send("5")
-            f.send("cliente CLIENTE ALFA; serviço: limpeza; prazo 5 dias; validade 10 dias; pagamento pix; escopo: Limpeza de painel")
+            f.send("MENU"); f.send("5"); f.send("1")
+            self.assertIn("CLIENTE ALFA",f.send("1"))  # Criar → cliente ativo.
+            f.send("serviço: limpeza; prazo 5 dias; validade 10 dias; pagamento pix; escopo: Limpeza de painel")
             original, registros = copy.deepcopy(f.draft()), self._registros(f)
             self.assertTrue(original["d"])
             self.assertIn("ORC-2026-0087", f.send("Mostre o orçamento 0087."))

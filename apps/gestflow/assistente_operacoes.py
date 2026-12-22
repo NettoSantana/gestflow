@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_operacoes.py
-# Último recode: 2026-12-22T08:15:58-03:00
-# Motivo: Exibir o local de serviço na visualização para conferir a edição de uma OS.
+# Último recode: 2026-12-22T20:33:40-03:00
+# Motivo: Abrir CRUD guiado diretamente pelo MENU, identificar registros, melhorar visualização e permitir retorno por escolhas.
 """Navegação de operações separada dos rascunhos e das consultas naturais."""
 import hashlib
 import json
@@ -46,7 +46,9 @@ def interativo(titulo, opcoes, nonce):
     linhas = [f"{i} · {label[:40]}" + (f" — {desc[:36]}" if desc else "")
               for i, (_, label, desc) in enumerate(opcoes, 1)]
     sufixo = "\n\n" + "\n".join(linhas) + "\n\nToque na opção ou digite o número."
-    corpo = titulo[:1024-len(sufixo)] + sufixo
+    limite = 1024-len(sufixo)
+    aviso = "\n… (resumo; detalhes no painel)"
+    corpo = (titulo if len(titulo)<=limite else titulo[:limite-len(aviso)]+aviso) + sufixo
     rows = [dict(id=f"gf-op:{nonce}:{i}", title=f"{i} · {label}"[:24],
                  description=desc[:72]) for i, (_, label, desc) in enumerate(opcoes, 1)]
     if len(rows) <= 3 and all(len(f"{i} · {label}") <= 20 for i,(_,label,_) in enumerate(opcoes,1)):
@@ -81,13 +83,13 @@ def autorizar_envio(c,payload):
     if not ids:
         return False
     if all(re.fullmatch(r"gf-main:[1-8]",i) for i in ids):
-        return c.info.get("m")=="menu" and not carregar(c)
+        return c.info.get("m")=="menu" and c.versao[1]>c.a._wa_vinculo_agora()-TTL and not carregar(c)
     estado=carregar(c)
     if not estado or not all(re.fullmatch(r"gf-op:"+estado["nonce"]+r":\d{1,2}",i) for i in ids):
         return False
     mod=estado.get("mod")
     if not mod:
-        return True
+        return c.pode("financeiro") if estado["passo"]=="financeiro" else True
     passo=estado["passo"]
     if passo=="atalhos":
         return estado.get("rascunho")==estado_rascunho(c) and permitido(c,mod,"criar")
@@ -148,11 +150,44 @@ def cadastros(c):
     return mostrar(c,"*Cadastros*",[(m,MODULOS[m][0],"") for m in CADASTROS if permitido(c,m)]+[("voltar","Voltar","")],passo="cadastros")
 
 
-def modulo(c, mod):
+def modulo(c, mod, mensagem=""):
     exigir(c,mod)
     op = [(a,a.capitalize(),"") for a in ACOES if permitido(c,mod,a)]
     op.append(("voltar","Voltar aos cadastros" if mod in CADASTROS else "Voltar",""))
-    return mostrar(c,"*"+MODULOS[mod][0]+"* — escolha a operação.",op,passo="acao",mod=mod)
+    if mod in ("os","orcamento"):
+        op.append(("mais","Outras opções","Consultas, PDF e ações do módulo"))
+    titulo="*"+MODULOS[mod][0]+"* — escolha a operação."
+    return mostrar(c,(mensagem+"\n\n" if mensagem else "")+titulo,op,passo="acao",mod=mod)
+
+
+def financeiro_menu(c, mensagem=""):
+    c.exigir("financeiro")
+    op=[(mod,MODULOS[mod][0],"") for mod in ("pagar","receber") if permitido(c,mod)]
+    op.append(("resumo","Resumo financeiro","Somente consulta"))
+    if c.pode("financeiro","criar"):
+        op.append(("lancamento","Outros lançamentos","Despesa paga ou recebimento"))
+    op.append(("sair","Menu principal",""))
+    return mostrar(c,(mensagem+"\n\n" if mensagem else "")+"*Financeiro* — escolha uma opção.",op,passo="financeiro")
+
+
+def entrada_principal(c,t):
+    """Cada opção principal abre o mesmo CRUD, sem interpretar nome do módulo como serviço."""
+    if pendente(c):
+        return None
+    if c.info.get("m")=="menu":
+        if t=="2":
+            return financeiro_menu(c)
+        if t=="4":
+            if not any(permitido(c,m) for m in CADASTROS):
+                raise PermissionError
+            return cadastros(c)
+        mod={"1":"orcamento","3":"os","5":"gerador","6":"pagar","7":"receber"}.get(t)
+        if mod:
+            return modulo(c,mod)
+    if c.info.get("m") in ("","menu",None) and re.fullmatch(
+            r"(?:novo|criar|quero criar) (?:um )?orcamento (?:pelo|no|usando o) gerador",t):
+        return criar(c,"gerador")
+    return None
 
 
 def dados(c, mod, ref=None, busca="", pagina=0):
@@ -178,7 +213,10 @@ def dados(c, mod, ref=None, busca="", pagina=0):
 
 def rotulo(mod, r):
     _,_,_,nome,extra=MODULOS[mod]
-    return str(r.get(nome) or "#"+str(r["id"]))[:48], str(r.get(extra) or "")[:45]
+    identificacao="#"+str(r["id"])
+    titulo=identificacao+" · "+str(r.get(nome) or "")
+    descricao=" · ".join(str(v) for v in (r.get(extra),r.get("status"),r.get("valor_total") or r.get("valor")) if v)
+    return titulo[:48], descricao[:72]
 
 
 def listar(c, mod, acao, busca="",pagina=0):
@@ -202,19 +240,22 @@ def assinatura(r):
 def detalhe(mod,r):
     # Explicit display allowlist: no tax IDs, personal salary or internal/private costing fields.
     campos={
-        "orcamento":"numero cliente status valor_total forma_pagamento prazo_entrega validade",
-        "gerador":"numero cliente status valor_total forma_pagamento prazo_entrega validade",
-        "os":"numero cliente status tecnico data_previsao local_servico relato_cliente",
-        "pagar":"descricao pessoa status valor data_vencimento forma_pagamento",
-        "receber":"descricao pessoa status valor data_vencimento forma_pagamento",
-        "cliente":"nome cidade status telefone",
-        "fornecedor":"nome cidade status telefone",
-        "produto":"nome codigo unidade status preco_venda",
-        "servico":"nome codigo unidade status valor_venda",
-        "funcionario":"nome cargo cidade status",
+        "orcamento":"numero cliente status valor_total forma_pagamento prazo_entrega validade observacoes",
+        "gerador":"numero cliente status valor_total forma_pagamento prazo_entrega validade observacoes",
+        "os":"numero cliente status tecnico data_previsao local_servico relato_cliente diagnostico equipamento hora_entrada observacoes",
+        "pagar":"descricao pessoa status valor data_vencimento forma_pagamento categoria documento observacoes",
+        "receber":"descricao pessoa status valor data_vencimento forma_pagamento categoria documento observacoes",
+        "cliente":"nome cidade status telefone email",
+        "fornecedor":"nome cidade status telefone email categoria observacoes",
+        "produto":"nome codigo unidade status preco_venda categoria observacoes",
+        "servico":"nome codigo unidade status valor_venda categoria tempo_estimado observacoes",
+        "funcionario":"nome cargo cidade status telefone email observacoes",
     }[mod].split()
+    def valor(k):
+        v=str(r[k])
+        return v if len(v)<=180 else v[:177]+"…"
     return "*"+MODULOS[mod][0]+" #"+str(r["id"])+"*\n"+"\n".join(
-        k.replace("_"," ").capitalize()+": "+str(r[k])[:100] for k in campos if r.get(k) not in (None,""))
+        k.replace("_"," ").capitalize()+": "+valor(k) for k in campos if r.get(k) not in (None,""))
 
 
 def criar(c,mod):
@@ -237,7 +278,7 @@ def listar_clientes(c,mod,busca="",pagina=0):
     rows=c.conn.execute("""SELECT id,nome FROM clientes WHERE empresa_id=? AND lower(status)='ativo'
         AND (instr(lower(nome),lower(?))>0 OR CAST(id AS TEXT)=?) ORDER BY nome,id LIMIT 7 OFFSET ?""",
         (c.eid,busca,busca,pagina*6)).fetchall()
-    op=[("cliente:"+str(r["id"]),r["nome"][:48],"") for r in rows[:6]]
+    op=[("cliente:"+str(r["id"]),r["nome"][:48],"#"+str(r["id"])) for r in rows[:6]]
     if len(rows)>6:
         op.append(("proxima","Mais clientes",""))
     if pagina:
@@ -323,6 +364,8 @@ def aplicar_edicao(c,mod,texto):
         return "Edição não está mais ativa. Envie OPERAÇÕES.",None
     novo=contexto_atual(c)
     if novo.info.get("m") not in ("orc_edicao","mod_edicao"):
+        if not pendente(novo) and permitido(novo,mod):
+            return modulo(novo,mod,msg)
         return msg,None
     return menu_edicao(novo,mod,msg)
 
@@ -425,8 +468,7 @@ def excluir(c,estado):
         c.a.registrar_atividade_usuario("exclusao",MODULOS[mod][2],"Operação confirmada no WhatsApp",
                                        "/assistente/whatsapp/interno",registro_id=oid)
         limpar(c)
-        return ("Registro #"+str(oid)+(" cancelado pela regra do ERP." if restou else " excluído.")+
-                " Envie OPERAÇÕES para continuar."),None
+        return modulo(contexto_atual(c),mod,"Registro #"+str(oid)+(" cancelado pela regra do ERP." if restou else " excluído."))
     finally:
         wa.transacao.reset(token)
 
@@ -434,9 +476,20 @@ def excluir(c,estado):
 def estado_rascunho(c):
     return assinatura([c.info,c.estado[0]])
 
+def confirmacao_gerador(c,msg):
+    """A prévia e o gráfico continuam completos; a escolha vem em mensagem própria."""
+    c=contexto_atual(c)
+    if (c.info.get("m")!="gerador" or not c.info.get("assinatura")
+            or "Para gravar, digite *GERAR ORÇAMENTO*" not in msg or not permitido(c,"gerador","criar")):
+        return None
+    return mostrar(c,"Confira a prévia do Gerador antes de gravar.",
+        [("GERAR ORÇAMENTO","Gerar orçamento",""),("voltar","Desfazer",""),("cancelar","Cancelar","")],
+        passo="atalhos",mod="gerador",rascunho=estado_rascunho(c))[0]
+
+
 def sugestoes(c,msg):
     """Offer existing draft commands as choices. Large previews stay complete in text."""
-    if not isinstance(msg,str) or isinstance(msg,Resposta) or msg.startswith("__WA_") or len(msg)>650:
+    if not isinstance(msg,str) or isinstance(msg,Resposta) or msg.startswith("__WA_") or len(msg)>1024:
         return msg
     # A fresh context sees the saved state produced by the actual business handler.
     c=contexto_atual(c)
@@ -445,9 +498,9 @@ def sugestoes(c,msg):
     m=c.info.get("m")
     d=c.info.get("d",{})
     op=[]; mod=None
-    if m in ("cadastro","os","lancamento"):
-        mod={"cadastro":d.get("tipo"),"os":"os","lancamento":d.get("tipo")}[m]
-        comando={"cadastro":"CONFIRMAR CADASTRO","os":"CONFIRMAR OS","lancamento":"CONFIRMAR LANÇAMENTO"}[m]
+    if m in ("cadastro","os","lancamento","gerador"):
+        mod={"cadastro":d.get("tipo"),"os":"os","lancamento":d.get("tipo"),"gerador":"gerador"}[m]
+        comando={"cadastro":"CONFIRMAR CADASTRO","os":"CONFIRMAR OS","lancamento":"CONFIRMAR LANÇAMENTO","gerador":"GERAR ORÇAMENTO"}[m]
         if c.info.get("assinatura") and ("Para gravar, digite *"+comando+"*") in msg:
             op=[(comando,"Confirmar gravação",""),("voltar","Desfazer",""),("cancelar","Cancelar","")]
         elif m=="os" and ("Selecione um técnico:" in msg or "Qual cliente cadastrado?" in msg):
@@ -503,7 +556,9 @@ def tratar(c,texto,tipo):
     if t in ("operacoes","menu operacoes") or (t=="8" and c.info.get("m")=="menu" and not estado):
         return principal(c)
     if not estado:
-        return ("Opção expirada. Envie OPERAÇÕES.",None) if t.startswith("gf-op:") else None
+        if t.startswith("gf-op:"):
+            return "Opção expirada. Envie OPERAÇÕES.",None
+        return entrada_principal(c,t)
     c.travar()
     if carregar(c)!=estado:
         return "Menu alterado. Envie OPERAÇÕES.",None
@@ -562,10 +617,21 @@ def tratar(c,texto,tipo):
         exigir(c,mod,"criar")
         limpar(c)
         return c.executar(escolha,"text","","")
+    if passo=="financeiro":
+        if escolha=="sair":
+            limpar(c)
+            return c.executar("MENU","text","","")
+        if escolha=="resumo":
+            from assistente_financeiro import consulta
+            return financeiro_menu(c,consulta(c,"total financeiro"))
+        if escolha=="lancamento":
+            limpar(c)
+            return c.executar("financeiro","text","","")
+        return modulo(c,escolha)
     if passo=="modulos":
         if escolha=="sair":
             limpar(c)
-            return "Envie MENU para o menu principal.",None
+            return c.executar("MENU","text","","")
         if escolha=="cadastros":
             return cadastros(c)
         return modulo(c,escolha)
@@ -576,6 +642,11 @@ def tratar(c,texto,tipo):
             return cadastros(c) if mod in CADASTROS else principal(c)
         if escolha=="criar":
             return criar(c,mod)
+        if escolha=="mais":
+            if pendente(c):
+                return "Há um rascunho pendente. Envie CONTINUAR ou CANCELAR.",None
+            limpar(c)
+            return c.executar("menu os" if mod=="os" else "menu orcamentos","text","","")
         return listar(c,mod,escolha)
     if passo=="cliente":
         if escolha=="voltar":

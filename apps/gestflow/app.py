@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/app.py
-# Último recode: 2026-12-22T05:16:25-03:00
-# Motivo: Recarregar estado autenticado do rascunho na fila interativa antes de validar a opção.
+# Último recode: 2026-12-22T20:30:03-03:00
+# Motivo: Enfileirar as escolhas do Gerador após a prévia e o gráfico completos, preservando fila e autorização.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -4750,6 +4750,7 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             continue
         acao_pdf = ""
         anexo_modulo = None
+        opcoes_modulo = None
         orcamento_pdf_id = 0
         if mensagem.startswith("__WA_ORCAMENTO_CRIADO__:"):
             orcamento_pdf_id = int(mensagem.split(":", 1)[1])
@@ -4773,6 +4774,7 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
             dados_previa = json.loads(mensagem.split(":",1)[1])
             anexo_modulo = ("gerador_image", {"g": dados_previa["g"]})
             mensagem = dados_previa["msg"]
+            opcoes_modulo = dados_previa.get("opcoes")
         elif mensagem.startswith("__WA_ORCAMENTO_IA__:"):
             mensagem = _wa_orcamento_ia_resolver(remetente, mensagem.split(":",1)[1])
         if not mensagem:
@@ -4795,6 +4797,8 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
         entradas = [(remetente, "text", {"body": parte}) for parte in blocos]
         if anexo_modulo:
             entradas.append((remetente, *anexo_modulo))
+        if opcoes_modulo:
+            entradas.append((remetente,"interactive",opcoes_modulo))
         if acao_pdf and orcamento_pdf_id:
             def incluir_documento(destino, conteudo):
                 entradas.append((destino, "document", {"document": conteudo, "orcamento_id": orcamento_pdf_id,

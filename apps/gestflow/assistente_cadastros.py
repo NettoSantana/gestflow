@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_cadastros.py
-# Último recode: 2026-12-22T08:15:58-03:00
-# Motivo: Preservar os acentos dos títulos de consultas de serviços e funcionários.
+# Último recode: 2026-12-22T20:30:03-03:00
+# Motivo: Apresentar o ID real após criação de cadastro, sem mudar o método de gravação.
 
 import re
 
@@ -82,7 +82,10 @@ def preparar(c, d):
 def gravar(c, par):
     tipo, reg = par
     getattr(c.a, "salvar_" + tipo + "_db")(reg)
-    return "Cadastro concluído • " + reg["nome"]
+    ids=c.conn.execute(f"SELECT id FROM {TIPOS[tipo]} WHERE empresa_id=? AND nome=?",
+                       (c.eid,reg["nome"])).fetchall()
+    identificacao=" • ID "+str(ids[0]["id"]) if len(ids)==1 else ""
+    return "Cadastro concluído • " + reg["nome"] + identificacao
 
 
 def consulta(c, t):

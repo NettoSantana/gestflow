@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-22T09:39:01-03:00
-# Motivo: Permitir seleção numérica em menu de operações vigente mesmo com menu principal expirado.
+# Último recode: 2026-12-22T20:30:03-03:00
+# Motivo: Validar menu principal vigente, retornar ao CRUD após criar e preservar confirmação guiada e gráfico do Gerador.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -957,6 +957,10 @@ class Contexto:
                     "INSERT INTO wa_agentes_historico VALUES(?,?,?,?,?)",
                     (self.key[1], self.eid, m, assinatura, self.a._wa_vinculo_agora()),
                 )
+                alvo={"cadastro":d.get("tipo"),"os":"os","lancamento":d.get("tipo")}.get(m)
+                if alvo in operacoes.MODULOS and operacoes.permitido(self,alvo):
+                    novo=operacoes.contexto_atual(self)
+                    return operacoes.modulo(novo,alvo,resultado)
                 return resultado, None
             finally:
                 transacao.reset(token)
@@ -1355,7 +1359,8 @@ class Contexto:
                 return "Áudio indisponível. Envie texto.", None
             texto = a._wa_audio_transcrever(mid, phone, api)
         if tipo == "interactive" and texto.startswith("gf-main:"):
-            if m != "menu" or operacoes.carregar(self) or not re.fullmatch(r"gf-main:[1-8]",texto):
+            if (m != "menu" or operacoes.carregar(self) or self.versao[1] <= a._wa_vinculo_agora()-600
+                    or not re.fullmatch(r"gf-main:[1-8]",texto)):
                 return "Menu expirado. Envie MENU.",None
             texto,tipo=texto.rsplit(":",1)[1],"text"
         if tipo == "interactive" and texto.startswith("gf-op:"):
@@ -2888,6 +2893,7 @@ def processar(a, tel, chave, entrada):
             c = Contexto(a, conn, tel, chave)
             session.update(c.sess)
             msg, g = c.executar(*entrada)
+            escolhas = operacoes.confirmacao_gerador(c,msg) if g else None
             if not g:
                 msg = operacoes.sugestoes(c,msg)
     except PermissionError:
@@ -2900,7 +2906,7 @@ def processar(a, tel, chave, entrada):
         campos = "valor_escolhido custo_total lucro_bruto_estimado custo_mao_obra custo_adicionais_mao_obra venda_mao_obra venda_adicionais_mao_obra custo_material venda_material custo_adicional impostos_estimados administrativo_valor reserva_valor lucro_liquido_estimado margem_liquida_estimada".split()
         resumo = {k: float(g[k]) for k in campos}
         msg = "\n".join(f"{k} · {painel.br(v)}" for k,v,_ in painel.linhas(g)) + "\n" + msg
-        return "__WA_MODULO_PREVIA__:" + json.dumps({"msg":msg,"g":resumo},ensure_ascii=False)
+        return "__WA_MODULO_PREVIA__:" + json.dumps({"msg":msg,"g":resumo,"opcoes":escolhas.payload if escolhas else None},ensure_ascii=False)
     return operacoes.serializar(msg)
 
 
