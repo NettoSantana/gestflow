@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_operacoes.py
-# Último recode: 2026-12-22T08:15:58-03:00
-# Motivo: Reforçar as dez provas de exclusão com CRUD sequencial, cancelamento, idempotência e preservação; conferir títulos com acentos.
+# Último recode: 2026-12-22T09:38:51-03:00
+# Motivo: Reproduzir menu principal vencido com nova sessão de operações e preservar proteção após expiração.
 import json
 import unittest
 from datetime import timedelta
@@ -190,6 +190,18 @@ class Operacoes(unittest.TestCase):
             f.conn.execute("UPDATE wa_operacoes_menu SET ts=ts-1000")
             f.conn.commit()
             self.assertIn("expirada",f.send_type(stale,"interactive"))
+            self.assertEqual(f.count(),0)
+        with ModFixture() as f:
+            f.send("MENU")
+            f.conn.execute("UPDATE wa_agentes SET ts=ts-1000")
+            f.conn.commit()
+            self.assertIn("Menu expirado",f.send("3"))
+            self.assertIn("Operações GestFlow",f.send("OPERAÇÕES"))
+            self.assertIn("Clientes",f.send("3"))
+            self.assertIn("Criar",f.send("1"))
+            f.conn.execute("UPDATE wa_operacoes_menu SET ts=ts-1000")
+            f.conn.commit()
+            self.assertIn("Menu expirado",f.send("1"))
             self.assertEqual(f.count(),0)
 
     def test_fila_interativa_autorizacao(self):

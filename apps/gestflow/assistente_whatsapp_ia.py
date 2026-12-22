@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-22T05:16:25-03:00
-# Motivo: Permitir edição segura de condições comerciais de orçamentos abertos, sem regravar itens; provas DEV.
+# Último recode: 2026-12-22T09:39:01-03:00
+# Motivo: Permitir seleção numérica em menu de operações vigente mesmo com menu principal expirado.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1347,6 +1347,7 @@ class Contexto:
             self.info.get("m") == "menu"
             and self.versao[1] <= a._wa_vinculo_agora() - 600
             and texto.strip().isdigit()
+            and not operacoes.carregar(self)
         ):
             return "Menu expirado. Envie MENU novamente.", None
         if tipo == "audio":
