@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_operacoes.py
-# Último recode: 2026-12-22T05:19:08-03:00
-# Motivo: 12 provas da auditoria real de 22/12: fila de centavos, orçamentos protegidos e navegação.
+# Último recode: 2026-12-22T08:15:58-03:00
+# Motivo: Reforçar as dez provas de exclusão com CRUD sequencial, cancelamento, idempotência e preservação; conferir títulos com acentos.
 import json
 import unittest
 from datetime import timedelta
@@ -205,6 +205,53 @@ class Operacoes(unittest.TestCase):
         row={"type":"interactive","interactive":{"list_reply":{"id":"gf-op:"+"a"*24+":1","title":"Outro título"}}}
         self.assertEqual(a._texto_mensagem_whatsapp(row),row["interactive"]["list_reply"]["id"])
 
+def ciclo_completo(f, mod, oid, before):
+    """Comprova o mesmo registro por seleção, edição, releitura e exclusão."""
+    tab=op.MODULOS[mod][1]
+    outros=lambda: [tuple(r) for r in f.conn.execute(
+        f"SELECT * FROM {tab} WHERE id<>? ORDER BY id",(oid,))]
+    preservados=outros()
+    nav(f,mod,"visualizar")
+    resp=choose(f,"id:"+str(oid))
+    assert "#"+str(oid) in resp, resp
+    assert registro(f,mod,oid)==before
+    assert "Edição" in choose(f,"editar")
+    k,v,col,esperado=CAMPOS[mod]
+    choose(f,"campo:"+k)
+    f.send(v)
+    assert registro(f,mod,oid)==before, "Alterou antes de confirmar"
+    assert "atualizado" in choose(f,"confirmar").lower()
+    alterado=registro(f,mod,oid)
+    assert alterado[col]==esperado, (col,alterado[col],esperado)
+    nav(f,mod,"visualizar")
+    resp=choose(f,"id:"+str(oid))
+    assert esperado in resp, resp
+    assert registro(f,mod,oid)==alterado
+    assert "Confirmar exclusão" in choose(f,"excluir")
+    assert registro(f,mod,oid)==alterado
+    choose(f,"voltar")
+    assert registro(f,mod,oid)==alterado, "Cancelamento alterou o registro"
+    nav(f,mod,"excluir")
+    assert "Confirmar exclusão" in choose(f,"id:"+str(oid))
+    assert registro(f,mod,oid)==alterado
+    st=state(f)
+    clique="gf-op:"+st["nonce"]+":1"
+    resp=f.send_type(clique,"interactive")
+    restou=registro(f,mod,oid)
+    assert restou is None or restou["status"] in ("cancelado","excluida"),resp
+    assert "expirada" in f.send_type(clique,"interactive")
+    assert registro(f,mod,oid)==restou
+    assert outros()==preservados, "Outro registro foi alterado"
+    nav(f,mod,"visualizar")
+    choose(f,"buscar")
+    resp=f.send(str(oid))
+    if restou is None:
+        assert "id:"+str(oid) not in [r[0] for r in state(f)["opcoes"]],resp
+    else:
+        resp=choose(f,"id:"+str(oid))
+        assert restou["status"] in resp,resp
+
+
 def criar_teste(mod,acao):
     def teste(self):
         with ModFixture() as f:
@@ -215,12 +262,18 @@ def criar_teste(mod,acao):
                 f.send(cmd)
                 self.assertEqual(registro(f,mod,oid),before)
                 return
+            if acao=="excluir":
+                ciclo_completo(f,mod,oid,before)
+                return
             nav(f,mod,acao)
             resp=choose(f,"id:"+str(oid))
             if acao=="visualizar":
                 self.assertIn("#"+str(oid),resp)
                 self.assertNotIn("PRIVADO",resp)
                 self.assertEqual(registro(f,mod,oid),before)
+                if mod in ("funcionario","servico"):
+                    f.send("MENU")
+                    self.assertIn(op.MODULOS[mod][0],f.send("Liste "+op.MODULOS[mod][0].lower()))
             elif acao=="editar":
                 k,v,col,esperado=CAMPOS[mod]
                 self.assertIn("Edição",resp)
@@ -233,12 +286,6 @@ def criar_teste(mod,acao):
                 if mod=="gerador":
                     self.assertEqual(f.conn.execute("SELECT prazo FROM orcamento_gerador_dados WHERE orcamento_id=?",(oid,)).fetchone()[0],esperado)
                     self.assertEqual(registro(f,mod,oid)["valor_total"],before["valor_total"])
-            else:
-                self.assertIn("Confirmar exclusão",resp)
-                self.assertEqual(registro(f,mod,oid),before)
-                resp=choose(f,"confirmar")
-                r=registro(f,mod,oid)
-                self.assertTrue(r is None or r["status"] in ("cancelado","excluida"),resp)
     teste.__name__="test_"+mod+"_"+acao
     return teste
 

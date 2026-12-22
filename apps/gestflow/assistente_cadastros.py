@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_cadastros.py
-# Último recode: 2026-12-21T21:18:25-03:00
-# Motivo: Distinguir perguntas de estado do filtro nominal de cadastros.
+# Último recode: 2026-12-22T08:15:58-03:00
+# Motivo: Preservar os acentos dos títulos de consultas de serviços e funcionários.
 
 import re
 
@@ -126,7 +126,8 @@ def consulta(c, t):
                  and (not status or norm(r["status"])==status)]
     if not encontrados:
         return "Nenhum cadastro encontrado para esta consulta."
-    msg=f"*{tabela.capitalize()} — {len(encontrados)} registro(s)*"
+    titulo = {"servico": "Serviços", "funcionario": "Funcionários"}.get(tipo, tabela.capitalize())
+    msg=f"*{titulo} — {len(encontrados)} registro(s)*"
     if re.search(r"\b(?:quantos|quantas|quantidade|total)\b",t):
         return msg
     return msg+"\n"+"\n".join(" • ".join(str(r[k]) for k in cols if r[k] not in (None,"")) for r in encontrados[:20]) + ("\nRefine por nome ou ID." if len(encontrados)>20 else "")

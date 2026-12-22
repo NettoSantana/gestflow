@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_operacoes.py
-# Último recode: 2026-12-22T05:16:25-03:00
-# Motivo: Voltar ao submenu Cadastros e mostrar somente campos permitidos para cada orçamento.
+# Último recode: 2026-12-22T08:15:58-03:00
+# Motivo: Exibir o local de serviço na visualização para conferir a edição de uma OS.
 """Navegação de operações separada dos rascunhos e das consultas naturais."""
 import hashlib
 import json
@@ -204,7 +204,7 @@ def detalhe(mod,r):
     campos={
         "orcamento":"numero cliente status valor_total forma_pagamento prazo_entrega validade",
         "gerador":"numero cliente status valor_total forma_pagamento prazo_entrega validade",
-        "os":"numero cliente status tecnico data_previsao relato_cliente",
+        "os":"numero cliente status tecnico data_previsao local_servico relato_cliente",
         "pagar":"descricao pessoa status valor data_vencimento forma_pagamento",
         "receber":"descricao pessoa status valor data_vencimento forma_pagamento",
         "cliente":"nome cidade status telefone",
