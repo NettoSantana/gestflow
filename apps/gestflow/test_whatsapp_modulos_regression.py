@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_modulos_regression.py
-# Último recode: 2026-12-21T20:41:04-03:00
-# Motivo: Incorporar as duas regressões reais de equipe no escopo e prévia financeira parcial.
+# Último recode: 2026-12-21T21:18:00-03:00
+# Motivo: Provar consultas naturais de cadastro, status e filtro nominal.
 import copy
 import json
 import unittest
@@ -325,7 +325,14 @@ CAD_QUERIES=[
  ("Mostrar clientes ativos","CLIENTE ALFA"),("Consulte cliente CLIENTE PRIVADO","Nenhum cadastro"),
  ("Liste funcionários","TECNICO ALFA"),("Quantos funcionários ativos?","1 registro(s)"),
  ("Lista de produtos cadastrados","Nenhum cadastro"),("Mostrar fornecedores","Nenhum cadastro"),
- ("Consultar serviços","Nenhum cadastro"),("Mostre cliente CLIENTE ALFA","CLIENTE ALFA")]
+ ("Consultar serviços","Nenhum cadastro"),("Mostre cliente CLIENTE ALFA","CLIENTE ALFA"),
+ ("Quais clientes estão cadastrados?","CLIENTE ALFA"),
+ ("Quantos clientes estão cadastrados no sistema?","1 registro(s)"),
+ ("Quais funcionários estão cadastrados?","TECNICO ALFA"),
+ ("Quais clientes estão ativos?","CLIENTE ALFA"),
+ ("Quais clientes estão inativos?","Nenhum cadastro"),
+ ("Quais clientes estão cadastrados em Marte?","Nenhum cadastro"),
+ ("Mostrar clientes nome DESCONHECIDO","Nenhum cadastro")]
 
 
 def query_case(group,msg,expected):

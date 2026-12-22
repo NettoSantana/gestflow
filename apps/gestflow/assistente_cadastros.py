@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_cadastros.py
-# Último recode: 2026-12-21T20:16:17-03:00
-# Motivo: Reconhecer buscas nominais genéricas sem adivinhar tipo nem ultrapassar permissões.
+# Último recode: 2026-12-21T21:18:25-03:00
+# Motivo: Distinguir perguntas de estado do filtro nominal de cadastros.
 
 import re
 
@@ -119,7 +119,7 @@ def consulta(c, t):
     filtro=busca[1].strip() if busca else next((n for n in nomes if re.search(r"(?<!\w)"+re.escape(n)+r"(?!\w)",t)), "")
     if not filtro:
         busca=re.search(r"\b(?:"+tipos[tipo]+r")\s+(?:de |da |do )?(.+)$",t)
-        if busca and not re.fullmatch(r"(?:(?:ativos?|ativas?|inativos?|inativas?|cadastrad[oa]s?|todos|todas|existem|temos|tenho|eu|no sistema|da empresa)\s*)+",busca[1]):
+        if busca and not re.fullmatch(r"(?:(?:esta|estao|sao)\s+(?=(?:cadastrad|(?:in)?ativ)))?(?:(?:ativos?|ativas?|inativos?|inativas?|cadastrad[oa]s?|todos|todas|existem|temos|tenho|eu|no sistema|da empresa)\s*)+",busca[1]):
             filtro=busca[1].strip()
     status="inativo" if re.search(r"\binativ",t) else "ativo" if re.search(r"\bativ",t) else ""
     encontrados=[r for r in rows if (not filtro or filtro in norm(r["nome"]) or filtro==str(r["id"]) or filtro==norm(r.get("codigo","")))
