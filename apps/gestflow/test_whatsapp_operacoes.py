@@ -1,8 +1,9 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_operacoes.py
-# Último recode: 2026-12-22T04:37:48-03:00
-# Motivo: provar operações guiadas reais em banco isolado, permissões, expiração e transporte.
+# Último recode: 2026-12-22T05:19:08-03:00
+# Motivo: 12 provas da auditoria real de 22/12: fila de centavos, orçamentos protegidos e navegação.
 import json
 import unittest
+from datetime import timedelta
 from test_whatsapp_modulos_regression import ModFixture, TEL, a, w
 from test_whatsapp_audit_regression import BASE
 import assistente_operacoes as op
@@ -329,3 +330,160 @@ def _sugestao_antiga(self):
 
 Operacoes.test_fila_envio_real_mock=_fila_envio_real_mock
 Operacoes.test_sugestao_antiga=_sugestao_antiga
+
+
+class OperacoesReal(unittest.TestCase):
+    """Regressões do WhatsApp real de 22/12; somente banco fictício e transporte mockado."""
+
+    def resposta_financeira(self,f,mod):
+        nav(f,mod,"criar")
+        f.send("Manutenção fictícia")
+        resposta=w.processar(a,TEL,f.key,("123,45","text","wamid.fake.123","000"))
+        self.assertTrue(resposta.startswith(op.PREFIXO),resposta)
+        payload=json.loads(resposta[len(op.PREFIXO):])
+        self.assertIn("SEM PESSOA",json.dumps(payload))
+        self.assertEqual(f.draft()["d"]["valor"],"123,45")
+        return dict(kind="interactive",payload=json.dumps(payload),identity=json.dumps(f.key),
+                    origin=TEL,recipient=TEL)
+
+    def verificar_entrega(self,f,mod):
+        from unittest.mock import patch
+        row=self.resposta_financeira(f,mod)
+        self.assertTrue(a._wa_outbox_autorizado(row))
+        with patch.object(a,"enviar_payload_whatsapp",return_value=(True,"",{"messages":[{"id":"wamid.fake"}]})) as send:
+            self.assertTrue(a._wa_outbox_enviar(row)[0])
+            send.assert_called_once()
+        choose(f,"pessoa: SEM PESSOA")
+        self.assertEqual(f.draft()["d"]["valor"],"123,45")
+        self.assertEqual(f.count_table("financeiro_titulos"),0)
+
+    def test_pagar_centavos_entrega(self):
+        with ModFixture() as f:
+            self.verificar_entrega(f,"pagar")
+
+    def test_receber_centavos_entrega(self):
+        with ModFixture() as f:
+            self.verificar_entrega(f,"receber")
+
+    def test_fila_rascunho_alterado(self):
+        with ModFixture() as f:
+            row=self.resposta_financeira(f,"pagar")
+            self.assertTrue(a._wa_outbox_autorizado(row))
+            choose(f,"pessoa: SEM PESSOA")
+            self.assertFalse(a._wa_outbox_autorizado(row))
+
+    def test_fila_rascunho_cancelado(self):
+        with ModFixture() as f:
+            row=self.resposta_financeira(f,"receber")
+            f.send("CANCELAR")
+            self.assertFalse(a._wa_outbox_autorizado(row))
+            self.assertEqual(f.count_table("financeiro_titulos"),0)
+
+    def test_fila_destinatario_isolado(self):
+        with ModFixture() as f:
+            row=self.resposta_financeira(f,"pagar")
+            row["recipient"]="5599999999999"
+            self.assertFalse(a._wa_outbox_autorizado(row))
+
+    def web_orcamento(self,f):
+        oid,_=criar(f,"orcamento")
+        f.conn.execute("UPDATE orcamentos SET origem='manual',modo_apresentacao='detalhado' WHERE id=?",(oid,))
+        f.conn.execute("INSERT INTO orcamento_itens(empresa_id,orcamento_id,tipo_item,descricao,quantidade,valor_unitario,subtotal) VALUES(1,?,'produto','Cabo',2,'12,00','24,00')",(oid,))
+        f.conn.commit()
+        return oid
+
+    def itens(self,f,oid):
+        return [tuple(r) for tabela in ("orcamento_itens","orcamento_apresentacao_itens","orcamento_adicionais_mao_obra")
+                for r in f.conn.execute("SELECT * FROM "+tabela+" WHERE empresa_id=1 AND orcamento_id=? ORDER BY id",(oid,))]
+
+    def editar_web(self,f,oid):
+        nav(f,"orcamento","editar")
+        msg=choose(f,"id:"+str(oid))
+        self.assertIn("Edição de",msg)
+        self.assertEqual([r[0] for r in state(f)["opcoes"] if r[0].startswith("campo:")],
+                         ["campo:pagamento","campo:prazo","campo:validade"])
+
+    def test_orcamento_web_condicoes(self):
+        with ModFixture() as f:
+            oid=self.web_orcamento(f)
+            antes=registro(f,"orcamento",oid)
+            itens=self.itens(f,oid)
+            self.editar_web(f,oid)
+            choose(f,"campo:prazo")
+            f.send("12 dias")
+            self.assertEqual(registro(f,"orcamento",oid),antes)
+            choose(f,"campo:pagamento")
+            f.send("Faturado 45 dias")
+            choose(f,"campo:validade")
+            f.send("25 dias")
+            self.assertIn("atualizado com sucesso",choose(f,"confirmar"))
+            depois=registro(f,"orcamento",oid)
+            self.assertEqual(depois["prazo_entrega"],"12 dias")
+            self.assertIn("45 dias",depois["forma_pagamento"])
+            self.assertEqual(depois["validade"],(f.today+timedelta(days=25)).isoformat())
+            self.assertEqual(depois["versao"],antes["versao"]+1)
+            self.assertEqual(self.itens(f,oid),itens)
+            self.assertEqual({k:v for k,v in depois.items() if k not in ("prazo_entrega","forma_pagamento","validade","versao","atualizado_em")},
+                             {k:v for k,v in antes.items() if k not in ("prazo_entrega","forma_pagamento","validade","versao","atualizado_em")})
+            self.assertEqual(f.count(),1)
+
+    def test_orcamento_web_valor_protegido(self):
+        with ModFixture() as f:
+            oid=self.web_orcamento(f)
+            antes=registro(f,"orcamento",oid)
+            self.editar_web(f,oid)
+            self.assertIn("painel",f.send("Altere valor para 5000"))
+            self.assertEqual(f.draft()["d"],{})
+            self.assertEqual(registro(f,"orcamento",oid),antes)
+
+    def test_orcamento_web_escopo_protegido(self):
+        with ModFixture() as f:
+            oid=self.web_orcamento(f)
+            antes=registro(f,"orcamento",oid)
+            self.editar_web(f,oid)
+            self.assertIn("painel",f.send("Altere escopo para Troca de cabos"))
+            self.assertEqual(f.draft()["d"],{})
+            self.assertEqual(registro(f,"orcamento",oid),antes)
+
+    def test_orcamento_web_cancelar(self):
+        with ModFixture() as f:
+            oid=self.web_orcamento(f)
+            antes=registro(f,"orcamento",oid)
+            self.editar_web(f,oid)
+            choose(f,"campo:prazo")
+            f.send("12 dias")
+            choose(f,"cancelar")
+            self.assertEqual(registro(f,"orcamento",oid),antes)
+
+    def test_orcamento_web_concorrencia(self):
+        with ModFixture() as f:
+            oid=self.web_orcamento(f)
+            self.editar_web(f,oid)
+            choose(f,"campo:prazo")
+            f.send("12 dias")
+            f.conn.execute("UPDATE orcamentos SET versao=versao+1 WHERE id=?",(oid,))
+            f.conn.commit()
+            antes=registro(f,"orcamento",oid)
+            self.assertIn("outra sessão",choose(f,"confirmar"))
+            self.assertEqual(registro(f,"orcamento",oid),antes)
+
+    def test_cadastros_voltar_submenu(self):
+        with ModFixture() as f:
+            f.send("OPERAÇÕES")
+            choose(f,"cadastros")
+            for mod in op.CADASTROS:
+                choose(f,mod)
+                choose(f,"voltar")
+                self.assertEqual(state(f)["passo"],"cadastros")
+
+    def test_cadastros_voltar_numerico(self):
+        with ModFixture() as f:
+            f.send("OPERAÇÕES")
+            choose(f,"cadastros",numero=True)
+            choose(f,"cliente",numero=True)
+            choose(f,"visualizar",numero=True)
+            choose(f,"voltar",numero=True)
+            choose(f,"voltar",numero=True)
+            self.assertEqual(state(f)["passo"],"cadastros")
+            choose(f,"fornecedor",numero=True)
+            self.assertEqual(state(f)["mod"],"fornecedor")

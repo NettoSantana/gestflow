@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_operacoes.py
-# Último recode: 2026-12-22T04:37:48-03:00
-# Motivo: menu de operações com escolhas, seleção de registros e exclusão protegida.
+# Último recode: 2026-12-22T05:16:25-03:00
+# Motivo: Voltar ao submenu Cadastros e mostrar somente campos permitidos para cada orçamento.
 """Navegação de operações separada dos rascunhos e das consultas naturais."""
 import hashlib
 import json
@@ -144,10 +144,14 @@ def principal(c):
     return mostrar(c,"*Operações GestFlow* — escolha um módulo.",op,passo="modulos")
 
 
+def cadastros(c):
+    return mostrar(c,"*Cadastros*",[(m,MODULOS[m][0],"") for m in CADASTROS if permitido(c,m)]+[("voltar","Voltar","")],passo="cadastros")
+
+
 def modulo(c, mod):
     exigir(c,mod)
     op = [(a,a.capitalize(),"") for a in ACOES if permitido(c,mod,a)]
-    op.append(("voltar","Voltar",""))
+    op.append(("voltar","Voltar aos cadastros" if mod in CADASTROS else "Voltar",""))
     return mostrar(c,"*"+MODULOS[mod][0]+"* — escolha a operação.",op,passo="acao",mod=mod)
 
 
@@ -298,7 +302,10 @@ CAMPOS_EDICAO={
 
 def menu_edicao(c,mod,msg):
     # Never truncate the actual commercial preview to fit a list payload.
-    op=[("campo:"+k,k.capitalize(),"") for k in CAMPOS_EDICAO[mod]]
+    campos=CAMPOS_EDICAO[mod]
+    if mod=="orcamento":
+        campos=tuple(k for k in campos if k in c.info.get("campos_permitidos",("pagamento","prazo","validade")))
+    op=[("campo:"+k,k.capitalize(),"") for k in campos]
     op += [("confirmar","Confirmar edição",""),("desfazer","Desfazer ajuste",""),("cancelar","Cancelar edição","")]
     if len(msg)>550:
         limpar(c)
@@ -560,13 +567,13 @@ def tratar(c,texto,tipo):
             limpar(c)
             return "Envie MENU para o menu principal.",None
         if escolha=="cadastros":
-            return mostrar(c,"*Cadastros*",[(m,MODULOS[m][0],"") for m in CADASTROS if permitido(c,m)]+[("voltar","Voltar","")],passo="cadastros")
+            return cadastros(c)
         return modulo(c,escolha)
     if passo=="cadastros":
         return principal(c) if escolha=="voltar" else modulo(c,escolha)
     if passo=="acao":
         if escolha=="voltar":
-            return principal(c)
+            return cadastros(c) if mod in CADASTROS else principal(c)
         if escolha=="criar":
             return criar(c,mod)
         return listar(c,mod,escolha)

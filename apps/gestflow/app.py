@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/app.py
-# Último recode: 2026-12-22T04:37:48-03:00
-# Motivo: transportar listas e botões do menu de operações pela fila existente.
+# Último recode: 2026-12-22T05:16:25-03:00
+# Motivo: Recarregar estado autenticado do rascunho na fila interativa antes de validar a opção.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -50231,6 +50231,9 @@ def _wa_outbox_validar_vinculo(row):
         with conectar_db() as conn:
             try:
                 c = wa_agentes.Contexto(sys.modules[__name__],conn,origem,chave)
+                c.estado = _wa_audio_contexto(conn, origem)
+                if not c.estado:
+                    return False
                 return wa_agentes.operacoes.autorizar_envio(c,json.loads(row["payload"]))
             except (PermissionError,ValueError,KeyError,TypeError):
                 return False

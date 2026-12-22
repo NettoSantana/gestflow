@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-22T04:37:48-03:00
-# Motivo: integrar menu de operações, escolhas e provas DEV sem substituir o roteador existente.
+# Último recode: 2026-12-22T05:16:25-03:00
+# Motivo: Permitir edição segura de condições comerciais de orçamentos abertos, sem regravar itens; provas DEV.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -989,7 +989,7 @@ class Contexto:
         return msg, args[0] if m == "gerador" and args[0]["custo_total"] else None
 
     def editar_oficial(self, texto, tipo, iniciar=False):
-        """Edit an open global WhatsApp budget, never create a second record."""
+        """Edit safe fields of open, unlinked budgets, never create a second record."""
         from decimal import Decimal
         from datetime import timedelta
         self.exigir("orcamentos", "editar")
@@ -1006,7 +1006,6 @@ class Contexto:
         atual = dict(row)
         a = self.a
         if (norm(atual["status"]) != "aberto" or a.status_final_orcamento(atual["status"])
-                or atual.get("origem") != "whatsapp" or atual.get("modo_apresentacao") != "global"
                 or any(self.conn.execute(f"SELECT 1 FROM {tab} WHERE empresa_id=? AND {col}=? LIMIT 1",
                                          (self.eid, oid)).fetchone() for tab,col in (
                     ("orcamento_gerador_dados","orcamento_id"),("vendas","origem_orcamento_id"),
@@ -1015,10 +1014,19 @@ class Contexto:
         versao = int(atual.get("versao") or 1)
         campos = {"escopo":"observacoes","valor":"valor_total","pagamento":"forma_pagamento",
                   "prazo":"prazo_entrega","validade":"validade"}
+        itens = [dict(r) for r in self.conn.execute("SELECT * FROM orcamento_itens WHERE empresa_id=? AND orcamento_id=?", (self.eid,oid))]
+        simples = (atual.get("origem") == "whatsapp" and atual.get("modo_apresentacao") == "global"
+                   and len(itens) == 1 and itens[0]["tipo_item"] == "servico"
+                   and a._decimal_moeda(itens[0]["quantidade"]) == 1
+                   and all(a._decimal_moeda(atual.get(k) or "0") == 0 for k in ("desconto_valor","desconto_percentual"))
+                   and a._decimal_moeda(itens[0].get("desconto") or "0") == 0)
+        permitidos = list(campos) if simples else ["pagamento","prazo","validade"]
         if iniciar:
-            self.salvar(dict(m="orc_edicao", id=oid, versao=versao, consulta=q, d={}, hist=[]))
+            self.salvar(dict(m="orc_edicao", id=oid, versao=versao, consulta=q, d={}, hist=[], campos_permitidos=permitidos))
+            campos_texto = ("Altere valor, pagamento, prazo, validade ou escopo." if simples else
+                            "Altere pagamento, prazo ou validade. Itens, escopo e valor: somente pelo painel.")
             return ("*Edição de " + atual["numero"] + "* — " + atual["cliente"] +
-                    "\nAltere valor, pagamento, prazo, validade ou escopo. Ex.: ALTERE O VALOR PARA 4500."
+                    "\n" + campos_texto +
                     "\nConfira a prévia e digite CONFIRMAR EDIÇÃO para gravar. CANCELAR descarta os ajustes."), None
         if t in ("cancelar", "descartar", "cancelar edicao"):
             self.salvar(dict(m="orc_consulta", consulta=q))
@@ -1037,21 +1045,30 @@ class Contexto:
         if t == "confirmar edicao":
             if tipo != "text" or not alteracoes:
                 return "Informe ajustes e confirme por texto com CONFIRMAR EDIÇÃO.", None
-            itens = [dict(r) for r in self.conn.execute("SELECT * FROM orcamento_itens WHERE empresa_id=? AND orcamento_id=?", (self.eid,oid))]
-            if len(itens)!=1 or itens[0]["tipo_item"]!="servico" or a._decimal_moeda(itens[0]["quantidade"])!=1:
-                return "Composição não é um valor global simples. Edite pelo painel.", None
+            if not set(alteracoes).issubset(permitidos):
+                return "A composição foi protegida. Cancele e inicie a edição novamente pelo painel.", None
             novo = dict(atual, **{campos[k]:v for k,v in alteracoes.items()})
             if "valor" in alteracoes:
                 novo.update(total_produtos="0,00",total_servicos=alteracoes["valor"],desconto_valor="0,00",desconto_percentual="0,00")
                 itens[0].update(valor_unitario=alteracoes["valor"],subtotal=alteracoes["valor"],desconto="0,00")
             token = transacao.set(Unidade(self.conn))
             try:
-                erro = a.validar_orcamento_para_salvar(novo,itens)
-                if erro:
-                    return erro, None
-                if not a.atualizar_orcamento_db(oid,novo,itens,versao_esperada=versao):
-                    raise ValueError("versão")
-                a.sincronizar_apresentacao_orcamento_db(oid,novo,itens,preservar_descricoes=True)
+                if set(alteracoes).issubset({"pagamento","prazo","validade"}):
+                    # Whitelisted header fields only: preserve every item and presentation ID.
+                    colunas = {campos[k]:v for k,v in alteracoes.items()}
+                    sql = ", ".join(col + "=?" for col in colunas)
+                    cursor = self.conn.execute("UPDATE orcamentos SET "+sql+
+                        ", versao=COALESCE(versao,1)+1, atualizado_em=? WHERE id=? AND empresa_id=? AND COALESCE(versao,1)=?",
+                        (*colunas.values(),a.agora_empresa().isoformat(timespec="seconds"),oid,self.eid,versao))
+                    if cursor.rowcount != 1:
+                        raise ValueError("versão")
+                else:
+                    erro = a.validar_orcamento_para_salvar(novo,itens)
+                    if erro:
+                        return erro, None
+                    if not a.atualizar_orcamento_db(oid,novo,itens,versao_esperada=versao):
+                        raise ValueError("versão")
+                    a.sincronizar_apresentacao_orcamento_db(oid,novo,itens,preservar_descricoes=True)
                 a.registrar_atividade_usuario("edicao","orcamentos","Edição de orçamento pelo WhatsApp",
                     "/assistente/whatsapp/interno",registro_id=oid,
                     dados_anteriores={campos[k]:atual[campos[k]] for k in alteracoes},
@@ -1076,6 +1093,8 @@ class Contexto:
             if ed:
                 for linha in ed.splitlines():
                     k,v = linha.split(": ",1)
+                    if k not in permitidos:
+                        return "Este campo só pode ser editado pelo painel. Nenhum ajuste desta mensagem foi aplicado.", None
                     if k=="valor":
                         n = a._decimal_moeda(v)
                         if not n.is_finite() or not Decimal("0") < n <= Decimal("999999999.99"):
@@ -1105,12 +1124,14 @@ class Contexto:
                     novo_escopo = editado.get("relato_cliente","") if editado else ""
                 else:
                     return "Informe o campo e o novo conteúdo. Ex.: ALTERE O PRAZO PARA 5 DIAS. " + previa(), None
+                if "escopo" not in permitidos:
+                    return "O escopo deve ser editado pelo painel. Nenhum ajuste foi aplicado.", None
                 if not novo_escopo or len(novo_escopo)>12000 or a._wa_escopo_com_comando(novo_escopo) or re.search(r"<[a-zA-Z/!]|\x00",novo_escopo):
                     return "Não consegui isolar a edição do escopo. Nenhum conteúdo foi alterado.", None
                 alteracoes["escopo"] = novo_escopo
             if alteracoes != antes:
                 hist.append(antes)
-        self.salvar(dict(info,d=alteracoes,hist=hist[-8:]))
+        self.salvar(dict(info,d=alteracoes,hist=hist[-8:],campos_permitidos=permitidos))
         return previa(), None
 
 
@@ -2675,6 +2696,8 @@ _REGRESSOES_REAIS_DEV.update({i: f"test_whatsapp_modulos_regression.ExtensaoModu
 _REGRESSOES_REAIS_DEV.update({461: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_os_em_aberto', 462: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_busca_cadastro_nominal', 463: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_cidade_sem_copula_ou_uf', 464: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_gerador_qualificador_generico', 465: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_prazo_os_dias_uteis', 466: 'test_whatsapp_modulos_regression.AuditoriaReal33.test_real_lancar_conta_natural'})
 _REGRESSOES_REAIS_DEV.update({467: "test_whatsapp_modulos_regression.AuditoriaReal33.test_real_gerador_equipe_recurso", 468: "test_whatsapp_modulos_regression.AuditoriaReal33.test_real_previa_financeira_incompleta"})
 _REGRESSOES_REAIS_DEV.update({469: 'test_whatsapp_operacoes.Operacoes.test_categoria_por_lista', 470: 'test_whatsapp_operacoes.Operacoes.test_cliente_criar', 471: 'test_whatsapp_operacoes.Operacoes.test_cliente_editar', 472: 'test_whatsapp_operacoes.Operacoes.test_cliente_excluir', 473: 'test_whatsapp_operacoes.Operacoes.test_cliente_visualizar', 474: 'test_whatsapp_operacoes.Operacoes.test_confirmar_com_botao', 475: 'test_whatsapp_operacoes.Operacoes.test_exclusao_cancelar', 476: 'test_whatsapp_operacoes.Operacoes.test_exclusao_concorrencia', 477: 'test_whatsapp_operacoes.Operacoes.test_exclusao_gerador_vinculado', 478: 'test_whatsapp_operacoes.Operacoes.test_exclusao_pago', 479: 'test_whatsapp_operacoes.Operacoes.test_exclusao_replay', 480: 'test_whatsapp_operacoes.Operacoes.test_fila_envio_real_mock', 481: 'test_whatsapp_operacoes.Operacoes.test_fila_interativa_autorizacao', 482: 'test_whatsapp_operacoes.Operacoes.test_fornecedor_criar', 483: 'test_whatsapp_operacoes.Operacoes.test_fornecedor_editar', 484: 'test_whatsapp_operacoes.Operacoes.test_fornecedor_excluir', 485: 'test_whatsapp_operacoes.Operacoes.test_fornecedor_visualizar', 486: 'test_whatsapp_operacoes.Operacoes.test_funcionario_criar', 487: 'test_whatsapp_operacoes.Operacoes.test_funcionario_editar', 488: 'test_whatsapp_operacoes.Operacoes.test_funcionario_excluir', 489: 'test_whatsapp_operacoes.Operacoes.test_funcionario_visualizar', 490: 'test_whatsapp_operacoes.Operacoes.test_gerador_criar', 491: 'test_whatsapp_operacoes.Operacoes.test_gerador_editar', 492: 'test_whatsapp_operacoes.Operacoes.test_gerador_excluir', 493: 'test_whatsapp_operacoes.Operacoes.test_gerador_visualizar', 494: 'test_whatsapp_operacoes.Operacoes.test_isolamento_busca', 495: 'test_whatsapp_operacoes.Operacoes.test_menu_expirado', 496: 'test_whatsapp_operacoes.Operacoes.test_menu_transporte', 497: 'test_whatsapp_operacoes.Operacoes.test_orcamento_criar', 498: 'test_whatsapp_operacoes.Operacoes.test_orcamento_editar', 499: 'test_whatsapp_operacoes.Operacoes.test_orcamento_excluir', 500: 'test_whatsapp_operacoes.Operacoes.test_orcamento_previa_opcoes', 501: 'test_whatsapp_operacoes.Operacoes.test_orcamento_visualizar', 502: 'test_whatsapp_operacoes.Operacoes.test_os_criar', 503: 'test_whatsapp_operacoes.Operacoes.test_os_editar', 504: 'test_whatsapp_operacoes.Operacoes.test_os_excluir', 505: 'test_whatsapp_operacoes.Operacoes.test_os_visualizar', 506: 'test_whatsapp_operacoes.Operacoes.test_pagar_criar', 507: 'test_whatsapp_operacoes.Operacoes.test_pagar_editar', 508: 'test_whatsapp_operacoes.Operacoes.test_pagar_excluir', 509: 'test_whatsapp_operacoes.Operacoes.test_pagar_visualizar', 510: 'test_whatsapp_operacoes.Operacoes.test_paginacao_sem_saltar', 511: 'test_whatsapp_operacoes.Operacoes.test_payload_limites', 512: 'test_whatsapp_operacoes.Operacoes.test_permissao_revogada', 513: 'test_whatsapp_operacoes.Operacoes.test_produto_criar', 514: 'test_whatsapp_operacoes.Operacoes.test_produto_editar', 515: 'test_whatsapp_operacoes.Operacoes.test_produto_excluir', 516: 'test_whatsapp_operacoes.Operacoes.test_produto_visualizar', 517: 'test_whatsapp_operacoes.Operacoes.test_rascunho_preservado', 518: 'test_whatsapp_operacoes.Operacoes.test_receber_criar', 519: 'test_whatsapp_operacoes.Operacoes.test_receber_editar', 520: 'test_whatsapp_operacoes.Operacoes.test_receber_excluir', 521: 'test_whatsapp_operacoes.Operacoes.test_receber_visualizar', 522: 'test_whatsapp_operacoes.Operacoes.test_servico_criar', 523: 'test_whatsapp_operacoes.Operacoes.test_servico_editar', 524: 'test_whatsapp_operacoes.Operacoes.test_servico_excluir', 525: 'test_whatsapp_operacoes.Operacoes.test_servico_visualizar', 526: 'test_whatsapp_operacoes.Operacoes.test_sugestao_antiga', 527: 'test_whatsapp_operacoes.Operacoes.test_webhook_preserva_id'})
+
+_REGRESSOES_REAIS_DEV.update({528: 'test_whatsapp_operacoes.OperacoesReal.test_pagar_centavos_entrega', 529: 'test_whatsapp_operacoes.OperacoesReal.test_receber_centavos_entrega', 530: 'test_whatsapp_operacoes.OperacoesReal.test_fila_rascunho_alterado', 531: 'test_whatsapp_operacoes.OperacoesReal.test_fila_rascunho_cancelado', 532: 'test_whatsapp_operacoes.OperacoesReal.test_fila_destinatario_isolado', 533: 'test_whatsapp_operacoes.OperacoesReal.test_orcamento_web_condicoes', 534: 'test_whatsapp_operacoes.OperacoesReal.test_orcamento_web_valor_protegido', 535: 'test_whatsapp_operacoes.OperacoesReal.test_orcamento_web_escopo_protegido', 536: 'test_whatsapp_operacoes.OperacoesReal.test_orcamento_web_cancelar', 537: 'test_whatsapp_operacoes.OperacoesReal.test_orcamento_web_concorrencia', 538: 'test_whatsapp_operacoes.OperacoesReal.test_cadastros_voltar_submenu', 539: 'test_whatsapp_operacoes.OperacoesReal.test_cadastros_voltar_numerico'})
 
 def provar_regressao_real_dev(caso):
     """Allowlisted local assertions on a freshly initialized database, no user data."""
