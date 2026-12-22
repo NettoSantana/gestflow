@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_modulos.py
-# Último recode: 2026-12-21T20:16:17-03:00
-# Motivo: Corrigir roteamento, busca nominal, expressão de campo, prazo de OS e edição de atividade após homologação real.
+# Último recode: 2026-12-21T21:06:45-03:00
+# Motivo: Separar valor e descrição de contas e preservar equipe fora do título do gerador.
 """Interpret only explicit, unambiguous operations. Unknown fields are not filled by guesses."""
 import copy
 import re
@@ -304,6 +304,10 @@ def campos(m, texto, antes, hoje, feriados=()):
                 raise ValueError("tipo")
             d.update(tipo=tipo, status=status)
             raw, t = texto_normal(raw[op.end():].strip(" ,:;"))
+            conta = re.fullmatch(r"(?:de )?r\$\s*([\d.]+(?:,\d{1,2})?) referente (?:a|ao|à) ([^,;\n]+)", raw, re.I)
+            if op[1].startswith("conta") and conta and not d.get("valor"):
+                d.update(valor=moeda_validada(conta[1], positivo=True), descricao=conta[2].strip(" ."))
+                return d
             if op[1] in ("paguei","gastei","recebi"):
                 dinheiro=re.match(r"^(?:r\$\s*)?([\d.,]+)\s+(?:reais?\s+)?(?:de |em |por |para )?(.+)$",t,re.S)
                 if dinheiro:
@@ -329,6 +333,14 @@ def campos(m, texto, antes, hoje, feriados=()):
     if m == "gerador":
         raw = re.sub(r"^(?:gerador(?: de orçamentos)?|composição de custos)\b\s*[:,;]?", "", raw, flags=re.I)
         raw, t = texto_normal(raw)
+        equipe = re.fullmatch(r"serviço de ([^,.;\n]+?) com (equipe de \d+ [\wáéíóúç]+(?: por \d+ (?:dias?|horas?))?)(?:\. (sem materiais))?\.?", raw, re.I)
+        if equipe and not d.get("escopo") and not d.get("tipo_servico"):
+            d["tipo_servico"] = equipe[1].strip()
+            d["escopo"] = "ATIVIDADES INFORMADAS:\n\n" + d["tipo_servico"]
+            if equipe[3]:
+                d["escopo"] += "\n\nMATERIAIS:\n\n" + equipe[3]
+            d["escopo"] += "\n\nEQUIPE INFORMADA:\n\n" + equipe[2]
+            return d
     t = t.strip("!?. ")
     if not t:
         return d if d != antes else None
