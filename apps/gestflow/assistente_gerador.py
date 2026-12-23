@@ -1,8 +1,8 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_gerador.py
-# Último recode: 2026-12-21T14:45:38-03:00
-# Motivo: Impedir entregas e compromissos técnicos não solicitados na redação do gerador.
+# Último recode: 2026-12-22T21:48:28-03:00
+# Motivo: Validar equipe explicitamente informada e impedir o lançamento duplicado do custo diário.
 
-import json, re, math
+import json, re, math, copy, unicodedata
 from werkzeug.datastructures import MultiDict
 from painel_orcamento_whatsapp import br
 
@@ -42,6 +42,61 @@ def numero(x):
     if not re.fullmatch(r"\d{1,9}(\.\d{1,6})?", s):
         raise ValueError("número")
     return float(s)
+
+
+def equipe_explicita(texto, ficha, *, extracao=False):
+    """Aplique somente quantidade, duração e diária comprovadas pelo texto."""
+    normal = " ".join(unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower().split())
+    dinheiro = r"(\d{1,9}(?:\.\d{3})*(?:,\d{1,2})?)"
+    unidade = r"(dias?|horas?|semanas?|mes(?:es)?)"
+    inicial = re.compile(r"\bequipe (?:de )?(\d+) ([a-z]+(?: [a-z]+){0,2}?) por (\d+(?:[.,]\d+)?) "+unidade+
+                         r"[,;]? custo por (dia|hora|semana|mes)(?: de)?\s+(?:r\$\s*)?"+dinheiro+r"(?![\d,])")
+    ajuste = re.fullmatch(r"([a-z]+(?: [a-z]+){0,2}):\s*(\d+) pessoas?,\s*(\d+(?:[.,]\d+)?) "+unidade+
+                          r",\s*custo por pessoa(?: por (dia|hora|semana|mes))?\s+(?:r\$\s*)?"+dinheiro+
+                          r"\.?\s*(?:(?:exclua|remova|retire) os outros custos[,.;]?\s*(?:nao ha outros custos\.?)?|nao ha outros custos\.?)?",normal)
+    matches = list(inicial.finditer(normal))
+    if ajuste and not extracao:
+        funcao, pessoas, tempo, un, un_custo, custo = ajuste.groups()
+    elif len(matches)==1 and (extracao or matches[0].span()==(0,len(normal.rstrip(".")))):
+        pessoas, funcao, tempo, un, un_custo, custo = matches[0].groups()
+    else:
+        return None
+    un = {"dias":"dia","horas":"hora","semanas":"semana","meses":"mes"}.get(un,un)
+    if un_custo and un_custo!=un:
+        raise ValueError("unidade de custo")
+    pessoas, tempo, custo = numero(pessoas), numero(tempo), numero(custo)
+    if not pessoas or not tempo or not custo:
+        raise ValueError("equipe")
+    d=copy.deepcopy(ficha)
+    atividades=d.get("atividades") or []
+    if len(atividades)!=1:
+        if extracao:
+            return None
+        raise ValueError("atividade da equipe")
+    at=atividades[0]
+    itens=at.setdefault("mao",[])
+    def chave(s):
+        return " ".join(unicodedata.normalize("NFKD",str(s)).encode("ascii","ignore").decode().lower().split()).rstrip("s")
+    alvo=[i for i in itens if chave(i.get("funcao",""))==chave(funcao)]
+    if len(alvo)>1 or (extracao and itens and not alvo):
+        if extracao:
+            return None
+        raise ValueError("função ambígua")
+    if not alvo:
+        alvo=[{"funcao":funcao.capitalize()}]
+        itens.extend(alvo)
+    alvo[0].update(pessoas=pessoas,tempo=tempo,unidade=un,custo_unitario=custo)
+    # Só excluir custos expressamente descartados pelo usuário; na extração,
+    # retirar unicamente a duplicação inequívoca da mesma diária/função.
+    if ajuste and re.search(r"\b(?:exclua|remova|retire) os outros custos\b|\bnao ha outros custos\b",normal):
+        at["custo"]=[]
+    elif extracao and len(itens)==1 and len(re.findall(r"\br\$\s*\d",normal))==1:
+        rotulos={f"custo diario {chave(funcao)}",f"custo diario de {chave(funcao)}",
+                 f"custo por {un} {chave(funcao)}",f"custo por {un} de {chave(funcao)}",
+                 f"diaria {chave(funcao)}",f"diaria de {chave(funcao)}"}
+        at["custo"]=[i for i in at.get("custo",[]) if not (
+            chave(i.get("descricao","")) in rotulos and numero(i.get("valor"))==custo)]
+    return d
 
 
 def calcular(c, d):

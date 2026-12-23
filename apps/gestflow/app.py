@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/app.py
-# Último recode: 2026-12-22T20:30:03-03:00
-# Motivo: Enfileirar as escolhas do Gerador após a prévia e o gráfico completos, preservando fila e autorização.
+# Último recode: 2026-12-22T21:48:28-03:00
+# Motivo: Enfileirar e renderizar PDF interno de cadastro ou título com isolamento, permissões e lista explícita de campos.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -3010,6 +3010,11 @@ def _wa_escopo_fonte_tecnica(texto: str, cliente: str = "", identificacao: str =
             continue
         if gerador and re.match(r"^(?:\d+|um|uma|dois|duas|tres|quatro|cinco)\s+(?:eletricistas?|ajudantes?|tecnicos?|funcionarios?|profissionais?|horas?|dias?)\b|^(?:equipe|custo|mao de obra)\s*[:=]", normal):
             continue
+        if gerador and re.match(r"^custo(?:s)?\b",normal) and re.search(r"\br\$\s*\d",normal):
+            continue
+        if gerador and re.match(r"^equipe\s+(?:de\s+)?\d+\b",normal):
+            # O custo unitário compõe o cálculo interno, nunca a proposta técnica.
+            linha=re.split(r"[,;]?\s+custo por (?:pessoa|dia|hora|semana|m[êe]s)\b",linha,maxsplit=1,flags=re.I)[0].rstrip(" ,;.")
         if not _wa_escopo_com_comando(linha):
             partes.append(linha)
     return "\n".join(partes)
@@ -4770,6 +4775,9 @@ def _registrar_eventos_whatsapp(payload: dict[str, Any], corpo_bruto: bytes) -> 
         elif mensagem.startswith("__WA_OS_PDF__:"):
             anexo_modulo = ("os_pdf", {"id": int(mensagem.split(":",1)[1])})
             mensagem = "Solicitação de PDF da OS recebida. O relatório será processado na fila."
+        elif mensagem.startswith("__WA_REGISTRO_PDF__:"):
+            anexo_modulo = ("registro_pdf", json.loads(mensagem.split(":",1)[1]))
+            mensagem = "Solicitação de PDF recebida. O relatório será enviado ao seu WhatsApp."
         elif mensagem.startswith("__WA_MODULO_PREVIA__:"):
             dados_previa = json.loads(mensagem.split(":",1)[1])
             anexo_modulo = ("gerador_image", {"g": dados_previa["g"]})
@@ -50241,7 +50249,7 @@ def _wa_outbox_validar_vinculo(row):
                 return wa_agentes.operacoes.autorizar_envio(c,json.loads(row["payload"]))
             except (PermissionError,ValueError,KeyError,TypeError):
                 return False
-    if row["kind"] in ("os_pdf", "orc_pdf", "gerador_image"):
+    if row["kind"] in ("os_pdf", "orc_pdf", "gerador_image", "registro_pdf"):
         if destino != origem:
             return False
         with conectar_db() as conn:
@@ -50257,6 +50265,15 @@ def _wa_outbox_validar_vinculo(row):
                 oid = int(json.loads(row["payload"])["id"])
                 return bool(c.pode("orcamentos","exportar") and conn.execute(
                     "SELECT 1 FROM orcamentos WHERE empresa_id=? AND id=?", (c.eid,oid)).fetchone())
+            if row["kind"] == "registro_pdf":
+                try:
+                    p=json.loads(row["payload"])
+                    mod=p["mod"]
+                    return bool(mod in (*wa_agentes.operacoes.CADASTROS,"pagar","receber")
+                                and wa_agentes.operacoes.permitido(c,mod,"exportar")
+                                and wa_agentes.operacoes.dados(c,mod,int(p["id"])))
+                except (PermissionError,ValueError,KeyError,TypeError):
+                    return False
             return bool(c.pode("gerador_orcamentos","criar") and c.pode("orcamentos","criar"))
     if row["kind"] != "document":
         return False
@@ -50276,9 +50293,27 @@ def _wa_outbox_validar_vinculo(row):
     return bool(atual and atual == destino == dados.get("cliente_envio_telefone"))
 
 
+def _wa_registro_pdf(mod, reg):
+    """Resumo interno: os mesmos campos permitidos na visualização do WhatsApp."""
+    from weasyprint import HTML
+    texto=wa_agentes.operacoes.detalhe(mod,reg)
+    linhas=texto.splitlines()
+    titulo=html.escape(linhas[0].strip("*"))
+    corpo="".join("<p>"+html.escape(linha)+"</p>" for linha in linhas[1:])
+    documento=("<!doctype html><html lang='pt-BR'><meta charset='utf-8'><style>"
+               "@page{size:A4;margin:18mm}body{font:12pt sans-serif;color:#172b3b}"
+               "h1{font-size:20pt;border-bottom:2px solid #177c78;padding-bottom:8pt}"
+               "p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8pt 0}</style>"
+               "<h1>GestFlow · "+titulo+"</h1><p>Resumo interno</p>"+corpo+"</html>")
+    blob=HTML(string=documento).write_pdf()
+    if not blob.startswith(b"%PDF"):
+        raise RuntimeError("PDF inválido")
+    return blob,f"GestFlow-{mod}-{int(reg['id'])}.pdf"
+
+
 def _wa_outbox_enviar(row):
     payload = json.loads(row["payload"])
-    if row["kind"] in ("os_pdf","orc_pdf","gerador_image"):
+    if row["kind"] in ("os_pdf","orc_pdf","gerador_image","registro_pdf"):
         chave = tuple(json.loads(row["identity"]))
         with app.test_request_context("/assistente/whatsapp/fila-interna"), conectar_db() as conn:
             try:
@@ -50298,6 +50333,13 @@ def _wa_outbox_enviar(row):
                     return False,"Orçamento não localizado",{"code":"authorization_changed"}
                 blob,nome = _gerar_pdf_whatsapp_modulo("orcamento",reg)
                 mime,tipo = "application/pdf","document"
+            elif row["kind"] == "registro_pdf":
+                mod=payload["mod"]
+                regs=wa_agentes.operacoes.dados(c,mod,int(payload["id"]))
+                if not regs:
+                    return False,"Registro não localizado",{"code":"authorization_changed"}
+                blob,nome=_wa_registro_pdf(mod,regs[0])
+                mime,tipo="application/pdf","document"
             else:
                 blob,nome = wa_agentes.painel.imagem(payload["g"]),"previa.png"
                 mime,tipo = "image/png","image"

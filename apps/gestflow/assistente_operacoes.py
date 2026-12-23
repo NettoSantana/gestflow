@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_operacoes.py
-# Último recode: 2026-12-22T20:33:40-03:00
-# Motivo: Abrir CRUD guiado diretamente pelo MENU, identificar registros, melhorar visualização e permitir retorno por escolhas.
+# Último recode: 2026-12-22T21:48:28-03:00
+# Motivo: Adicionar PDF à visualização com autorização e reconhecer início explícito de cadastro.
 """Navegação de operações separada dos rascunhos e das consultas naturais."""
 import hashlib
 import json
@@ -237,6 +237,17 @@ def assinatura(r):
     return hashlib.sha256(json.dumps(r,sort_keys=True,default=str,ensure_ascii=False).encode()).hexdigest()
 
 
+def pdf_registro(c,mod,oid):
+    exigir(c,mod,"exportar")
+    if not dados(c,mod,oid):
+        return "Registro não localizado para esta empresa.",None
+    if mod=="os":
+        return "__WA_OS_PDF__:"+str(oid),None
+    if mod in ("orcamento","gerador"):
+        return "__WA_ORCAMENTO_CONSULTA_PDF__:"+str(oid),None
+    return "__WA_REGISTRO_PDF__:"+json.dumps({"mod":mod,"id":oid}),None
+
+
 def detalhe(mod,r):
     # Explicit display allowlist: no tax IDs, personal salary or internal/private costing fields.
     campos={
@@ -303,7 +314,8 @@ def criar_cliente_selecionado(c,mod,oid):
         return c.revisar("os",{"cliente":row["nome"]},[])
     c.acesso("gerador")
     c.salvar({"m":"gerador","d":{"cliente":row["nome"]}})
-    return "Cliente: "+row["nome"]+"\nInforme o serviço e os custos para calcular o orçamento.",None
+    return ("Cliente: "+row["nome"]+"\nInforme o serviço, a equipe (pessoas, duração e custo por pessoa), os materiais e outros custos."
+            "\nEx.: Serviço: instalação; equipe 2 técnicos por 1 dia, custo por dia R$ 100,00. Sem materiais."),None
 
 
 def editar(c,mod,r):
@@ -553,6 +565,15 @@ def tratar(c,texto,tipo):
     estado=carregar(c)
     if tipo!="text":
         return ("Use texto ou as opções do menu.",None) if estado else None
+    novo=re.fullmatch(r"(?:criar|crie) (?:um |uma )?(cliente|fornecedor|funcionario|produto|servico)",t)
+    if novo:
+        if estado and estado["passo"] in ("exclusao","edicao","valor_edicao"):
+            return "Conclua ou cancele a operação anterior.",None
+        return criar(c,novo[1])
+    pdf=re.fullmatch(r"(?:pdf|enviar pdf) (?:do |da |de )?(cliente|fornecedor|funcionario|produto|servico|conta a pagar|conta a receber) (?:id )?#?(\d{1,10})",t)
+    if pdf:
+        mod={"conta a pagar":"pagar","conta a receber":"receber"}.get(pdf[1],pdf[1])
+        return pdf_registro(c,mod,int(pdf[2]))
     if t in ("operacoes","menu operacoes") or (t=="8" and c.info.get("m")=="menu" and not estado):
         return principal(c)
     if not estado:
@@ -684,7 +705,10 @@ def tratar(c,texto,tipo):
             return editar(c,mod,r)
         if acao=="excluir":
             return confirmar_exclusao(c,mod,r)
-        op=[(a,a.capitalize(),"") for a in ("editar","excluir") if permitido(c,mod,a)]+[("voltar","Voltar","")]
+        op=[(a,a.capitalize(),"") for a in ("editar","excluir") if permitido(c,mod,a)]
+        if permitido(c,mod,"exportar"):
+            op.insert(0,("pdf","Enviar PDF","Somente para seu WhatsApp"))
+        op.append(("voltar","Voltar",""))
         return mostrar(c,detalhe(mod,r),op,passo="detalhe",mod=mod,ref=r["id"])
     if passo=="detalhe":
         if escolha=="voltar":
@@ -692,6 +716,8 @@ def tratar(c,texto,tipo):
         rows=dados(c,mod,estado["ref"])
         if not rows:
             return "Registro não localizado. Envie OPERAÇÕES.",None
+        if escolha=="pdf":
+            return pdf_registro(c,mod,rows[0]["id"])
         return editar(c,mod,rows[0]) if escolha=="editar" else confirmar_exclusao(c,mod,rows[0])
     if passo=="exclusao":
         return excluir(c,estado) if escolha=="confirmar" else modulo(c,mod)

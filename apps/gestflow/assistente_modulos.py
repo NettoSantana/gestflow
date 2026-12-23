@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_modulos.py
-# Último recode: 2026-12-21T21:06:45-03:00
-# Motivo: Separar valor e descrição de contas e preservar equipe fora do título do gerador.
+# Último recode: 2026-12-22T21:48:28-03:00
+# Motivo: Aceitar valores com centavos na etapa de preço e correção explícita de equipe/custos.
 """Interpret only explicit, unambiguous operations. Unknown fields are not filled by guesses."""
 import copy
 import re
@@ -345,6 +345,12 @@ def campos(m, texto, antes, hoje, feriados=()):
     if not t:
         return d if d != antes else None
     if m == "gerador":
+        equipe = gerador.equipe_explicita(raw,d)
+        if equipe is not None:
+            return equipe
+        # Uma narrativa com composição explícita não é somente o valor do campo serviço.
+        if not d.get("atividades") and re.search(r"\bequipe (?:de )?\d+.+?\bcusto por\b",t) and not re.match(r"^servico\s*:",t):
+            return None
         # Distinguish technical activities from cost items and commercial fields.
         # Natural scope edits must update the structured composition as well.
         alteracao = re.match(r"^(substitua|substituir|troque|remova|retire|exclua|inclua|adicione|acrescente|insira)\s+(?:(?:somente|apenas|so)\s+)?(?:a |o |uma |um )?(?:atividade(?: de|:)?\s+)?(.+)$", t)
@@ -647,10 +653,12 @@ def campos(m, texto, antes, hoje, feriados=()):
             if k:
                 d[k] = data(raw,hoje) if k == "data" else moeda_validada(raw, positivo=True) if k=="valor" else raw.strip(" .")
                 return d
-    if m == "cadastro" and d.get("tipo") and d.get("nome") and not re.search(r"[:,;]",raw):
+    if m == "cadastro" and d.get("tipo") and d.get("nome") and not re.search(r"[:;]",raw):
         obrig = {"fornecedor":["categoria"],"funcionario":["cargo"],"servico":["unidade","valor_venda"],"produto":["unidade","preco_venda"]}
         k = next((k for k in obrig.get(d["tipo"],[]) if not d.get(k)),None)
         if k and not re.match(r"^(?:alter|mud|corrig|remov|retir|inclu|confirm|aprov|cancel|menu|voltar|continuar|previa)",t):
+            if k not in ("valor_venda","preco_venda") and "," in raw:
+                return None
             d[k]=moeda_validada(raw, positivo=True) if k in ("valor_venda","preco_venda") else raw.strip(" .")
             return d
     return d if d != antes and not t else None

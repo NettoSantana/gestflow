@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_operacoes.py
-# Último recode: 2026-12-22T20:33:40-03:00
-# Motivo: Comprovar CRUD sequencial dos dez módulos pelo MENU, botão e número, retorno após gravação e confirmação do Gerador.
+# Último recode: 2026-12-22T21:49:20-03:00
+# Motivo: Reproduzir centavos, composição de equipe, visualização em PDF e segurança da fila.
 import json
 import unittest
 from datetime import timedelta
@@ -630,3 +630,86 @@ class CrudMenuPrincipal(unittest.TestCase):
             resp=choose(f,"id:"+str(oid))
             self.assertIn("teste@example.invalid",resp)
             self.assertIn("Salvador",resp)
+
+    
+class RegressaoWhatsAppReal221226(unittest.TestCase):
+    def test_produto_preco_com_centavos_sem_rotulo(self):
+        with ModFixture() as f:
+            f.send("MENU")
+            f.send("Criar produto")
+            f.send("Produto Fictício")
+            f.send("un")
+            msg=f.send("12,34")
+            self.assertTrue(f.draft()["assinatura"],msg)
+            self.assertEqual(f.draft()["d"]["preco_venda"],"12,34")
+            self.assertEqual(f.count_table("produtos"),0)
+            f.send("CONFIRMAR CADASTRO")
+            self.assertEqual(f.count_table("produtos"),1)
+
+    def test_gerador_equipe_sem_duplicar_diaria(self):
+        from unittest.mock import patch
+        from test_whatsapp_modulos_regression import AuditoriaReal59
+        with ModFixture() as f:
+            nav(f,"gerador","criar"); choose(f,"cliente:1")
+            dados=dict(cliente="CLIENTE ALFA",tipo_servico="Inspeção visual",
+                escopo="Inspeção visual de luminária.",prazo="2 dias úteis",validade="10 dias",
+                forma_pagamento="PIX",atividades=[dict(nome="Inspeção visual",quantidade=1,
+                mao=[dict(funcao="Técnico",pessoas="",tempo=1,unidade="dia",custo_unitario=10)],
+                custo=[dict(descricao="Custo diário técnico",valor=10)],material=[],adicional=[])])
+            texto="Serviço fictício de inspeção visual de luminária. Sem materiais. Equipe 1 técnico por 1 dia, custo por dia R$ 10,00. Prazo 2 dias úteis, validade 10 dias, pagamento PIX."
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(w.urllib.request,"urlopen",return_value=AuditoriaReal59().mock_ai(dados)):
+                resp=f.send(texto)
+            d=f.draft()["d"]
+            self.assertEqual(d["atividades"][0]["mao"][0]["pessoas"],1,resp)
+            self.assertEqual(d["atividades"][0]["custo"],[])
+            self.assertNotIn("R$",d["escopo"])
+            self.assertNotIn("custo por",d["escopo"].lower())
+            self.assertIn("EQUIPE INFORMADA",d["escopo"])
+            ctx=w.Contexto(a,f.conn,TEL,f.key)
+            w.session.update(ctx.sess)
+            self.assertEqual(w.gerador.calcular(ctx,d)[2]["custo_total"],10)
+            self.assertEqual(f.count(),0)
+            self.assertIn("10",resp)
+            resp=f.send("Técnico: 1 pessoa, 1 dia, custo por pessoa R$ 12,00. Exclua os outros custos, não há outros custos.")
+            self.assertEqual(f.draft()["d"]["atividades"][0]["mao"][0]["custo_unitario"],12,resp)
+            self.assertEqual(f.draft()["d"]["atividades"][0]["custo"],[])
+            f.send("VOLTAR")
+            self.assertEqual(f.draft()["d"]["atividades"][0]["mao"][0]["custo_unitario"],10)
+            self.assertEqual(f.count(),0)
+
+    def test_gerador_preserva_custo_independente(self):
+        import assistente_gerador as g
+        d=dict(atividades=[dict(nome="Teste",mao=[dict(funcao="Técnico",pessoas=1)],
+            custo=[dict(descricao="Custo diário técnico",valor=10),dict(descricao="Deslocamento",valor=20)])])
+        novo=g.equipe_explicita("Equipe 1 técnico por 1 dia, custo por dia R$ 10,00. Deslocamento R$ 20,00.",d,extracao=True)
+        self.assertEqual(len(novo["atividades"][0]["custo"]),2)
+        self.assertEqual(len(d["atividades"][0]["custo"]),2)
+
+    def test_pdf_menu_todos_modulos(self):
+        for mod in op.MODULOS:
+            with self.subTest(mod=mod),ModFixture() as f:
+                oid,_=criar(f,mod)
+                antes=registro(f,mod,oid)
+                nav(f,mod,"visualizar"); choose(f,"id:"+str(oid))
+                resp=choose(f,"pdf")
+                prefixo="__WA_OS_PDF__:" if mod=="os" else "__WA_ORCAMENTO_CONSULTA_PDF__:" if mod in ("orcamento","gerador") else "__WA_REGISTRO_PDF__:"
+                self.assertTrue(resp.startswith(prefixo),resp)
+                self.assertEqual(registro(f,mod,oid),antes)
+
+    def test_pdf_cadastro_isolamento_e_envio(self):
+        from unittest.mock import patch
+        with ModFixture() as f:
+            self.assertTrue(f.send("PDF do cliente #1").startswith("__WA_REGISTRO_PDF__"))
+            self.assertIn("não localizado",f.send("PDF do cliente #2"))
+            job=dict(identity=json.dumps(f.key),origin=TEL,recipient=TEL,kind="registro_pdf",
+                     payload=json.dumps(dict(mod="cliente",id=1)))
+            self.assertTrue(a._wa_outbox_autorizado(job))
+            self.assertFalse(a._wa_outbox_autorizado(dict(job,payload=json.dumps(dict(mod="cliente",id=2)))))
+            self.assertFalse(a._wa_outbox_autorizado(dict(job,recipient="5511888888888")))
+            with patch.object(a,"_wa_registro_pdf",return_value=(b"%PDF-1.4 test","cliente.pdf")) as render, patch.object(a,"_upload_pdf_whatsapp",return_value=(True,"ok","MID",{})), patch.object(a,"enviar_payload_whatsapp",return_value=(True,"ok",{})) as enviar:
+                self.assertTrue(a._wa_outbox_enviar(job)[0])
+                self.assertEqual(render.call_args.args[1]["empresa_id"],1)
+                self.assertEqual(enviar.call_args.kwargs["tipo"],"document")
+            f.conn.execute("UPDATE empresas SET modulos_ativos=? WHERE id=1",(json.dumps({"assistente_whatsapp":True,"clientes":False}),))
+            f.conn.commit()
+            self.assertFalse(a._wa_outbox_autorizado(job))

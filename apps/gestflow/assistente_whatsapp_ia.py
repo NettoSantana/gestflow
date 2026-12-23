@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-22T20:30:03-03:00
-# Motivo: Validar menu principal vigente, retornar ao CRUD após criar e preservar confirmação guiada e gráfico do Gerador.
+# Último recode: 2026-12-22T21:48:28-03:00
+# Motivo: Conferir a equipe explicitamente indicada após a extração e orientar o preenchimento sem duplicar custos.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -137,7 +137,8 @@ Números sem separador de milhar. Responda em português brasileiro. Hoje é """
                 tecnicas, equipe = [], []
                 grupo_equipe = r"(?:(?:um|uma|duas|dois|tres|\d+)\s+)?(?:duplas?|trios?|equipes?)\s+(?:de|com|composta por|formada por)\s+(?:(?:um|uma|dois|duas|tres|quatro|cinco|\d+)\s+)?(?:profissionais?|eletricistas?|ajudantes?|tecnicos?|funcionarios?)(?:\s+(?:qualificados?|especializados?))?"
                 for linha in fonte.splitlines():
-                    if re.fullmatch(grupo_equipe, norm(linha).strip(" .;:")):
+                    equipe_quantificada = r"equipe (?:de )?\d+ [a-z]+(?: [a-z]+){0,2} por \d+(?:[.,]\d+)? (?:dias?|horas?|semanas?|mes(?:es)?)"
+                    if re.fullmatch(grupo_equipe, norm(linha).strip(" .;:")) or re.fullmatch(equipe_quantificada,norm(linha).strip(" .;:")):
                         if norm(linha).strip(" .;:") not in [norm(x).strip(" .;:") for x in equipe]:
                             equipe.append(linha)
                     else:
@@ -153,6 +154,8 @@ Números sem separador de milhar. Responda em português brasileiro. Hoje é """
                     dados["escopo"] = identificacao + "\n\n" + dados["escopo"]
             elif not a._wa_orcamento_compromissos_verificados(str(dados["escopo"]), original + "\n" + fonte):
                 raise ValueError("atividade não confirmada no escopo")
+        if mod is gerador and not antes.get("atividades"):
+            dados = gerador.equipe_explicita(texto,dados,extracao=True) or dados
         return {k: dados.get(k, antes.get(k, "")) for k in mod.MODELO}
     return dados["texto"]
 
@@ -977,6 +980,8 @@ class Contexto:
                 f"{i} — {nome}" for i, nome in enumerate(opcoes, 1)
             ) + "\nDigite o número ou o nome completo."
         if m == "gerador":
+            if not ok and d.get("atividades"):
+                msg += "\nEquipe: informe função, pessoas, duração e custo por pessoa. Ex.: Técnico: 1 pessoa, 1 dia, custo por pessoa R$ 100,00."
             raiz = os.getenv("GESTFLOW_BASE_URL") or getattr(self.a.config, "GESTFLOW_BASE_URL", "")
             if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "dev":
                 raiz = (
