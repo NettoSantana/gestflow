@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-22T22:20:13-03:00
-# Motivo: Orientar composição guiada do Gerador sem exigir custos digitados dos cadastros.
+# Último recode: 2026-12-23T07:22:40-03:00
+# Motivo: Integrar ditado aos menus e preservar confirmações, consultas e intenção de criação.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1351,6 +1351,142 @@ class Contexto:
             return "Orçamento não localizado ou referência ambígua. Informe o código completo."
         return "__WA_ORCAMENTO_CONSULTA_PDF__:" + str(rows[0]["id"])
 
+    @staticmethod
+    def campos_ditados(texto):
+        """Só usa o caminho local quando todas as cláusulas são inequívocas."""
+        partes = re.split(r"[.;,]\s+|\n+",texto.strip().rstrip(". "))
+        inicio = re.fullmatch(r"(?:quero |preciso )?(?:fazer |criar |elaborar )?(?:um )?(?:novo )?orcamento(?: (?:para|pra) (?:a |o )?(.+))?",norm(partes[0]))
+        if not inicio:
+            return None
+        campos = {"cliente":inicio[1]} if inicio[1] else {}
+        for parte in partes[1:]:
+            t=norm(parte).strip(" .")
+            if t in ("tempo de execucao no caso","tempo de execucao") and "prazo" in campos:
+                continue
+            if t.startswith("cliente "):
+                k,v="cliente",t[8:].strip()
+            elif t.startswith(("servico de ","escopo: ")):
+                k,v="escopo",re.sub(r"^(?:serviço de |servico de |escopo: )","",parte,flags=re.I).strip()
+            elif t.startswith("valor "):
+                k="valor"
+                v=numero_comercial(re.sub(r"^valor (?:global )?(?:de )?(?:r\$ *)?","",t))
+                v=re.sub(r" reais?$","",v)
+                if re.fullmatch(r"\d{1,3}(?:\.\d{3})+(?:,\d\d)?",v):
+                    v=v.replace(".","")
+                if not re.fullmatch(r"\d{1,9}(?:,\d{1,2})?",v):
+                    return None
+            else:
+                dias=re.fullmatch(r"(?:(prazo(?: de entrega)?|validade(?: da proposta)?|faturado) (?:de |em )?)?(.+?) dias?( úteis| uteis)?( de trabalho| (?:a )?validade da proposta)?",t)
+                if not dias or bool(dias[1])==bool(dias[4]):
+                    return None
+                n=numero_comercial(dias[2])
+                if not re.fullmatch(r"[1-9]\d{0,3}",n):
+                    return None
+                rotulo=dias[1] or dias[4]
+                k="validade" if "validade" in rotulo else "pagamento" if rotulo=="faturado" else "prazo"
+                v=("faturado " if k=="pagamento" else "")+n+(" dia" if n=="1" else " dias")+(" úteis" if dias[3] else "")
+            if k in campos or not v or len(v)>200:
+                return None
+            campos[k]=v
+        if campos.get("cliente") and re.search(r"\b(?:valor|prazo|validade|faturado|servico|pagamento|dias|inspecao|reais)\b",campos["cliente"]):
+            return None
+        if "escopo" in campos:
+            campos["escopo_fonte_original"]=campos["escopo"]
+        return campos
+
+    def voz_operacional(self, texto, ctx, api):
+        """Encaminha ditado sem transformar voz em confirmação ou ID interativo."""
+        texto = re.sub(r"^(?:olá|ola|oi|bom dia|boa tarde|boa noite)\b[\s,.!…]*(?:é\b[\s,.…]*)?", "", texto.strip(), flags=re.I) or texto
+        texto = re.sub(r"^(?:eu\s+)?(?:queria|gostaria de)\s+", "quero ", texto, flags=re.I)
+        texto = re.sub(r"\b(?:[A-Z]\s+){2,}[A-Z]\b", lambda x: "".join(x[0].split()), texto)
+        t = norm(texto).strip("!?. ")
+        estado = operacoes.carregar(self) or {}
+        passo = estado.get("passo")
+        if (passo=="exclusao" or t.startswith(("gf-", "confirm", "aprov", "cancel", "excluir definitivamente", "descartar"))
+                or t in {norm(v) for v in COMANDOS.values()}):
+            return texto, ("Use texto ou o botão para confirmar ou cancelar. Nada foi gravado.", None)
+        if (ctx["etapas"].get("orcamentos") in ("confirmacao","aprovado","cliente_envio","criado")
+                or ctx["etapas"].get("financeiro")=="confirmacao") and numero_comercial(t).isdigit():
+            return texto, ("Use texto ou botão para confirmar. Nada foi gravado.",None)
+        if t in ("menu","menu principal","operacoes","continuar","retomar"):
+            return texto, self.executar(t,"text","","")
+        if not estado and self.info.get("m")=="menu" and self.versao[1]<=self.a._wa_vinculo_agora()-600 and numero_comercial(t).isdigit():
+            return texto,("Menu expirado. Envie MENU novamente.",None)
+        if passo not in ("busca","busca_cliente","valor_edicao"):
+            num = numero_comercial(re.sub(r"^(?:opcao|numero) ", "", t))
+            opcoes = estado.get("opcoes", [])
+            pos = [i for i,(_,nome,*_) in enumerate(opcoes,1) if norm(nome)==t]
+            if num.isascii() and num.isdigit() and len(num)<=2 and 1<=int(num)<=len(opcoes):
+                pos = [int(num)]
+            if passo=="acao" and not pos:
+                pedido=re.fullmatch(r"(?:(?:quero|preciso) )?(criar|editar|visualizar|excluir)(?: (?:um|uma|o|a))?",t)
+                if pedido:
+                    pos=[i for i,(key,*_) in enumerate(opcoes,1) if key==pedido[1]]
+            if len(pos)==1:
+                chave = norm(opcoes[pos[0]-1][0])
+                if (chave.startswith(("confirm","aprov","cancel","gerar orcamento","excluir definitivamente"))
+                        or passo=="atalhos" and chave.isdigit()):
+                    return texto, ("Confirme por texto ou pelo botão. Nada foi gravado.",None)
+                if passo=="atalhos" and chave not in ("cancelar","confirmar") and not chave.isdigit():
+                    return texto,operacoes.tratar(self,str(pos[0]),"text")
+                if passo in ("acao","lista","modulos","cadastros","financeiro","cliente","edicao","detalhe") or str(passo).startswith("gerador_"):
+                    return texto, operacoes.tratar(self,str(pos[0]),"text")
+            if not estado and self.info.get("m")=="menu" and not operacoes.pendente(self) and num in "12345678" and len(num)==1:
+                return texto, operacoes.tratar(self,num,"text")
+        if passo in ("busca","busca_cliente","valor_edicao") or str(passo).startswith("gerador_"):
+            return texto, operacoes.tratar(self,texto.strip().rstrip("."),"text")
+        if passo=="edicao":
+            return texto, None
+        if passo:
+            operacoes.limpar(self)
+        if self.info.get("m") not in ("orc_edicao","mod_edicao") and "?" not in texto:
+            pdf=self.pdf_orcamento(t,self.info.get("m",""),ctx)
+            if pdf is not None:
+                return texto,(pdf,None)
+        if re.fullmatch(r"(?:quero |preciso )?(?:fazer |criar )?(?:um )?lancamento de contas? a (pagar|receber)",t):
+            return texto, operacoes.criar(self,t.split()[-1])
+        if re.fullmatch(r"(?:quero )?(?:ver|visualizar|listar|mostrar|consultar) (?:todos )?(?:os )?orcamentos? (?:da|do|de|para) .+",t):
+            filtro = re.sub(r"^.*?orcamentos? (?:da|do|de|para) ", "", t)
+            filtro = re.sub(r"^(?:a |o )?cliente ", "", filtro).strip(" ,.")
+            if filtro:
+                self.exigir("orcamentos")
+                if re.search(r"[,;!]|\.(?!\d)",filtro):
+                    return texto, ("Informe o nome do cliente para filtrar os orçamentos.",None)
+                return texto, (consulta_segura(self,"listar orcamentos da "+self.cliente_voz(filtro),self.info.get("m","")),None)
+        if (criacao_orcamento(t) and not operacoes.pendente(self) and not modulos.cautela(t)
+                and "?" not in texto and not re.search(r"\b(?:nao|se|talvez|simular)\b",t)):
+            self.exigir("orcamentos","criar")
+            self.exigir("clientes")
+            campos = {}
+            if not re.fullmatch(r"(?:(?:quero|preciso) )?(?:(?:fazer|criar|elaborar) )?(?:um |uma )?(?:novo |nova )?(?:orcamento|proposta)",t):
+                campos = self.campos_ditados(texto)
+                if campos is None:
+                    campos = self.a._wa_audio_interpretar(texto,ctx,api)
+                    if campos.pop("modulo","")!="orcamentos":
+                        return texto, ("Não consegui separar os dados da proposta. Informe cliente e serviço.",None)
+                if not campos:
+                    return texto, ("Não consegui separar os dados da proposta. Informe cliente e serviço.",None)
+                if campos.get("cliente"):
+                    campos["cliente"]=self.cliente_voz(campos["cliente"])
+            self.travar()
+            self.salvar({})
+            return texto,(self.a._wa_orcamento_receber(self.conn,self.tel,"","audio",campos_audio=campos),None)
+        if re.fullmatch(r"pdf (?:do |da )?(?:cliente|produto|servico|funcionario|fornecedor|conta a pagar|conta a receber) (?:id )?#?\d+",t):
+            return texto,operacoes.tratar(self,t,"text")
+        return texto,None
+
+    def cliente_voz(self,nome):
+        """Completa o R final omitido somente para um prefixo único na empresa."""
+        t=norm(nome).strip(" .,")
+        if not self.pode("clientes") or not re.fullmatch(r"[a-z]{4,}",t):
+            return nome
+        nomes=[norm(r[0]) for r in self.conn.execute(
+            "SELECT nome FROM clientes WHERE empresa_id=? AND lower(status)='ativo' AND nome IS NOT NULL",(self.eid,))]
+        opcoes=[n for n in nomes if t in n]
+        if len(opcoes)==1 and opcoes[0].split()[0]==t+"r":
+            return t+"r"
+        return nome
+
     def executar(self, texto, tipo, mid, phone):
         a = self.a
         self.estado = a._wa_audio_contexto(self.conn, self.tel)
@@ -1372,6 +1508,9 @@ class Contexto:
             if not api:
                 return "Áudio indisponível. Envie texto.", None
             texto = a._wa_audio_transcrever(mid, phone, api)
+            texto, resposta_voz = self.voz_operacional(texto, ctx, api)
+            if resposta_voz is not None:
+                return resposta_voz
         if tipo == "interactive" and texto.startswith("gf-main:"):
             if (m != "menu" or operacoes.carregar(self) or self.versao[1] <= a._wa_vinculo_agora()-600
                     or not re.fullmatch(r"gf-main:[1-8]",texto)):
@@ -1379,7 +1518,7 @@ class Contexto:
             texto,tipo=texto.rsplit(":",1)[1],"text"
         if tipo == "interactive" and texto.startswith("gf-op:"):
             tipo="text"
-        escolha_operacao=operacoes.tratar(self,texto,tipo)
+        escolha_operacao=None if tipo=="audio" else operacoes.tratar(self,texto,tipo)
         if escolha_operacao is not None:
             return escolha_operacao
         t = norm(texto).strip("!?. ")

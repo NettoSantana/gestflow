@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_operacoes.py
-# Último recode: 2026-12-22T22:20:13-03:00
-# Motivo: Testar composição guiada por cadastros, cálculos, segurança e regressões.
+# Último recode: 2026-12-23T07:22:40-03:00
+# Motivo: Cobrir ditado dos cinco casos reais, menus dos módulos e confirmação segura.
 import json
 import unittest
 from datetime import timedelta
@@ -909,3 +909,121 @@ class GeradorComposicaoGuiada(unittest.TestCase):
             with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(w.urllib.request,"urlopen",return_value=AuditoriaReal59().mock_ai(d)):
                 resp=f.send("Inspeção visual de painel, equipe um técnico por um dia, custo R$ 30.")
             self.assertNotIn("cadastro_id",f.draft()["d"]["atividades"][0]["mao"][0],resp)
+
+class VozOperacional(unittest.TestCase):
+    def voz(self,f,frase):
+        from unittest.mock import patch
+        with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), \
+             patch.object(a,"_wa_audio_transcrever",return_value=frase), \
+             patch.object(a,"_wa_audio_interpretar",side_effect=AssertionError("interpretação externa")) as extrair, \
+             patch.object(a.urllib.request,"urlopen",side_effect=AssertionError("rede")):
+            msg=f.send_type("","audio")
+            extrair.assert_not_called()
+            return msg
+
+    def empresas(self,f):
+        for nome in ("APTAR BAHIA","MBRF"):
+            f.conn.execute("INSERT INTO clientes(empresa_id,nome,status) VALUES(1,?,'ativo')",(nome,))
+            f.conn.execute("INSERT INTO orcamentos(empresa_id,numero,cliente,status,valor_total,data) VALUES(1,?,?,'aberto','10,00','2026-12-22')",("ORC-2026-000"+("1" if nome=="MBRF" else "2"),nome))
+        f.conn.commit()
+
+    def test_filtro_voz(self):
+        with ModFixture() as f:
+            self.empresas(f)
+            for nome in ("Apta","Aptar"):
+                msg=self.voz(f,"Olá, é... gostaria de ver todos os orçamentos da "+nome+".")
+                self.assertIn("APTAR BAHIA",msg)
+                self.assertNotIn("MBRF",msg)
+
+    def test_pedido_comercial_apos_lista(self):
+        with ModFixture() as f:
+            self.empresas(f)
+            f.send("Liste todos os orçamentos")
+            msg=self.voz(f,"Eu queria criar um orçamento, valor dez mil reais, cliente M B R F, prazo de entrega dez dias, faturado quarenta e cinco dias, validade da proposta dez dias.")
+            etapa,d=f.state()
+            self.assertEqual(etapa,"escopo",msg)
+            self.assertEqual([d[k] for k in ("cliente","valor","prazo","pagamento","validade")],["MBRF","10.000,00","10 dias","faturado 45 dias","10 dias"])
+
+    def test_novo_apos_consulta(self):
+        with ModFixture() as f:
+            self.empresas(f)
+            f.send("Liste todos os orçamentos")
+            msg=self.voz(f,"Eu queria fazer um novo orçamento.")
+            self.assertEqual(f.state()[0],"cliente",msg)
+
+    def test_lancamento_por_voz(self):
+        with ModFixture() as f:
+            msg=self.voz(f,"Gostaria de fazer um lançamento de contas a pagar.")
+            self.assertEqual(f.draft()["d"]["tipo"],"pagar",msg)
+            self.assertEqual(f.count_table("financeiro_titulos"),0)
+
+    def test_spda_no_menu(self):
+        with ModFixture() as f:
+            self.empresas(f)
+            f.send("MENU");f.send("1")
+            msg=self.voz(f,"Quero fazer um orçamento pra Apta, serviço de inspeção de SPDA, dez dias de trabalho, tempo de execução no caso, dez dias a validade da proposta, faturado quarenta e cinco dias.")
+            etapa,d=f.state()
+            self.assertIn("SPDA",str(d),msg)
+            self.assertEqual(d["cliente"],"APTAR BAHIA",msg)
+            self.assertEqual((d["prazo"],d["validade"],d["pagamento"]),("10 dias","10 dias","faturado 45 dias"))
+            self.assertFalse(d.get("valor"))
+            self.assertEqual(f.count_table("orcamentos"),2)
+
+    def test_operacoes_faladas(self):
+        for mod in op.MODULOS:
+            for acao in op.ACOES:
+                with self.subTest(mod=mod,acao=acao),ModFixture() as f:
+                    f.send("OPERAÇÕES")
+                    if mod in op.CADASTROS:
+                        choose(f,"cadastros")
+                    choose(f,mod)
+                    self.voz(f,acao)
+                    if acao!="criar":
+                        self.assertEqual(state(f)["acao"],acao)
+                    else:
+                        self.assertTrue(f.draft() or state(f) or f.state()[0])
+
+    def test_bloqueio_exclusao_voz(self):
+        with ModFixture() as f:
+            oid,_=criar(f,"cliente")
+            nav(f,"cliente","excluir");choose(f,"id:"+str(oid))
+            for fala in ("um","Confirmar exclusão","EXCLUIR DEFINITIVAMENTE 1"):
+                self.assertIn("texto",self.voz(f,fala))
+                self.assertIsNotNone(registro(f,"cliente",oid))
+
+    def test_pdf_e_numeros(self):
+        with ModFixture() as f:
+            self.empresas(f)
+            self.voz(f,"Menu")
+            self.assertIn("Visualizar",self.voz(f,"Opção um."))
+            self.assertIn("MBRF",self.voz(f,"três"))
+            self.assertIn("__WA_ORCAMENTO_CONSULTA_PDF__",self.voz(f,"PDF do orçamento 2."))
+
+    def test_edicao_pendente(self):
+        with ModFixture() as f:
+            oid,_=criar(f,"cliente")
+            nav(f,"cliente","editar");choose(f,"id:"+str(oid))
+            self.voz(f,"Cidade")
+            self.voz(f,"Camaçari.")
+            self.assertIn("texto",self.voz(f,"Confirmar edição"))
+            self.assertNotEqual(registro(f,"cliente",oid)["cidade"],"Camaçari")
+            choose(f,"confirmar")
+            self.assertEqual(registro(f,"cliente",oid)["cidade"],"Camaçari")
+
+    def test_voz_sem_gravacao(self):
+        with ModFixture() as f:
+            f.start(confirm=True)
+            antes=f.count()
+            for frase in ("Aprovar rascunho","um","Gerar orçamento","CONFIRMAR"):
+                self.voz(f,frase)
+                self.assertEqual(f.count(),antes)
+
+    def test_cliente_ambiguo(self):
+        with ModFixture() as f:
+            self.empresas(f)
+            f.conn.execute("INSERT INTO clientes(empresa_id,nome,status) VALUES(1,'APTAR SUL','ativo')")
+            f.conn.commit()
+            self.voz(f,"Quero criar um orçamento para Aptar.")
+            self.assertEqual(f.state()[0],"cliente")
+            self.assertFalse(f.state()[1].get("cliente_id"))
+
