@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/app.py
-# Último recode: 2026-12-22T21:48:28-03:00
-# Motivo: Enfileirar e renderizar PDF interno de cadastro ou título com isolamento, permissões e lista explícita de campos.
+# Último recode: 2026-12-23T04:11:19-03:00
+# Motivo: Identificar a emitente e priorizar o escopo comercial no orçamento global do gerador.
 from __future__ import annotations
 
 from budget_scope import normalizar_escopo, formatar_escopo, escopo_texto_simples
@@ -17922,6 +17922,13 @@ def montar_orcamento_por_gerador(
     else:
         tipo_orcamento = "servico"
 
+    empresa = buscar_empresa_configuracoes()
+    nome = str(empresa.get("nome_fantasia") or "").strip() or str(empresa.get("razao_social") or "").strip()
+    emitente = f"{nome} " if nome else "A empresa "
+    descricao_cliente = str(dados.get("descricao_comercial") or "").strip() or str(dados.get("resumo_servico") or "").strip()
+    if not descricao_cliente and normalizar_modo_apresentacao(dados.get("modo_apresentacao"), "agrupado") == "global":
+        titulo = re.split(r"\n|(?<=[.!?])\s+", escopo.strip(), maxsplit=1)[0].strip()
+        descricao_cliente = titulo if titulo and len(titulo) <= 200 else "Serviços e fornecimentos conforme escopo da proposta"
     orcamento = {
         "numero": numero or proximo_numero_orcamento(),
         "cliente": str(dados.get("cliente") or ""),
@@ -17931,7 +17938,7 @@ def montar_orcamento_por_gerador(
         "validade": str(dados.get("validade") or "15 dias"),
         "canal_venda": "Gerador de Orçamentos",
         "centro_custo": str(dados.get("tipo_servico") or "Serviço técnico"),
-        "introducao": "GESTFLOW apresenta abaixo sua proposta comercial para fornecimento de produtos e/ou execução de serviços conforme solicitado:",
+        "introducao": f"{emitente}apresenta abaixo sua proposta comercial para fornecimento de produtos e/ou execução de serviços conforme solicitado:",
         "tipo": tipo_orcamento,
         "status": status or status_inicial_orcamento(),
         "total_produtos": _formatar_moeda_brl(total_produtos_numero),
@@ -17944,7 +17951,7 @@ def montar_orcamento_por_gerador(
         "observacoes_internas": "\n".join(detalhes_internos),
         "origem": "gerador",
         "modo_apresentacao": normalizar_modo_apresentacao(dados.get("modo_apresentacao"), "agrupado"),
-        "descricao_comercial": str(dados.get("descricao_comercial") or dados.get("resumo_servico") or "").strip(),
+        "descricao_comercial": descricao_cliente,
     }
 
     return orcamento, itens, adicionais_mao_obra
