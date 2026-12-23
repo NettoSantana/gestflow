@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_operacoes.py
-# Último recode: 2026-12-22T22:20:13-03:00
-# Motivo: Integrar menus de composição do Gerador à navegação e validação de escolhas.
+# Último recode: 2026-12-23T04:44:15-03:00
+# Motivo: Distinguir cancelamento e remoção definitiva de testes sem vínculos no WhatsApp.
 """Navegação de operações separada dos rascunhos e das consultas naturais."""
 import hashlib
 import json
@@ -442,12 +442,47 @@ def pode_excluir(c,mod,r):
     return False
 
 
+def teste_cancelado(c,mod,r):
+    if mod not in ("os","pagar","receber") or not c.a.usuario_logado_eh_administrador_empresa():
+        return False
+    if r.get("atividade_financeira_id") or r.get("origem_id"):
+        return False
+    nome = r.get("cliente" if mod=="os" else "descricao") or ""
+    sufixo = "CLIENTE" if mod=="os" else mod.upper()
+    if not re.fullmatch(r"GF TESTE [0-9]{6} (?:[A-Z] )?"+sufixo,nome):
+        return False
+    if mod=="os":
+        if r["status"]!="excluida" or r.get("hora_saida") or r.get("laudo"):
+            return False
+        if links(c,"ordem_servico_itens","ordem_servico_id",r["id"]):
+            return False
+        return pode_excluir(c,mod,dict(r,status=c.a.status_inicial_operacional("ordens_servico")))
+    if r["status"]!="cancelado" or r["tipo"]!=mod or r.get("data_pagamento") or r["origem"]!="manual":
+        return False
+    for (tab,) in c.conn.execute("SELECT name FROM sqlite_master WHERE type='table'"):
+        if tab!="financeiro_titulo_historico" and re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*",tab):
+            if any(links(c,tab,col,r["id"]) for col in ("titulo_id","financeiro_titulo_id","titulo_financeiro_id")):
+                return False
+    historico=c.conn.execute("""SELECT acao,descricao FROM financeiro_titulo_historico
+        WHERE empresa_id=? AND titulo_id=? ORDER BY id""",(c.eid,r["id"])).fetchall()
+    return bool(historico and historico[-1]["acao"]=="cancelado"
+                and historico[-1]["descricao"]=="Título cancelado pela regra de exclusão lógica."
+                and all(h["acao"] in ("criado","editado") for h in historico[:-1]))
+
+
 def confirmar_exclusao(c,mod,r):
     if pendente(c):
         return "Há um rascunho pendente. Conclua ou cancele antes de excluir.",None
+    exigir(c,mod,"excluir")
+    if teste_cancelado(c,mod,r):
+        aviso=f"\nExcluir definitivamente este teste? Ação irreversível. Digite EXCLUIR DEFINITIVAMENTE {r['id']}."
+        return mostrar(c,detalhe(mod,r)+aviso,[("voltar","Não excluir","")],
+                       passo="exclusao",mod=mod,ref=r["id"],snapshot=assinatura(r),definitiva=True)
     if not pode_excluir(c,mod,r):
         return "Registro protegido ou vinculado. Exclusão não permitida pelo WhatsApp.",None
-    return mostrar(c,detalhe(mod,r)+"\nConfirmar exclusão? O ERP pode aplicar cancelamento lógico. Se não puder usar o botão, digite CONFIRMAR EXCLUSÃO.",
+    logica=mod in ("os","pagar","receber") and c.a.configuracao_bool("gerais","exclusao_logica",True)
+    aviso="Confirmar exclusão lógica? O registro será apenas cancelado e mantido no sistema." if logica else "Confirmar exclusão?"
+    return mostrar(c,detalhe(mod,r)+"\n"+aviso+" Se não puder usar o botão, digite CONFIRMAR EXCLUSÃO.",
         [("confirmar","Confirmar",""),("voltar","Não excluir","")],
         passo="exclusao",mod=mod,ref=r["id"],snapshot=assinatura(r))
 
@@ -458,15 +493,24 @@ def excluir(c,estado):
     if pendente(c):
         limpar(c)
         return "Rascunho pendente; exclusão não executada.",None
+    c.travar()
+    definitivo=estado.get("definitiva",False)
+    validar=teste_cancelado if definitivo else pode_excluir
     rows=dados(c,mod,estado["ref"])
-    if not rows or assinatura(rows[0])!=estado["snapshot"] or not pode_excluir(c,mod,rows[0]):
+    if not rows or assinatura(rows[0])!=estado["snapshot"] or not validar(c,mod,rows[0]):
         limpar(c)
         return "Registro alterado, protegido ou indisponível. Exclusão não executada.",None
     r=rows[0]; oid=r["id"]; tab=MODULOS[mod][1]
     import assistente_whatsapp_ia as wa
     token=wa.transacao.set(wa.Unidade(c.conn))
     try:
-        if mod in CADASTROS:
+        if definitivo:
+            if mod in ("pagar","receber"):
+                c.a.registrar_historico_financeiro_titulo_db(oid,"excluido","Teste cancelado removido pelo administrador.",dados_anteriores=r,conn=c.conn)
+            cur=c.conn.execute(f"DELETE FROM {tab} WHERE empresa_id=? AND id=? AND status=?",(c.eid,oid,r["status"]))
+            if cur.rowcount!=1:
+                raise ValueError("Registro alterado")
+        elif mod in CADASTROS:
             ok,msg=getattr(c.a,"excluir_"+mod+"_db")(oid)
             if not ok:
                 limpar(c)
@@ -627,6 +671,12 @@ def tratar(c,texto,tipo):
     pos=int(match[2] if match else t) if match or re.fullmatch(r"\d{1,2}",t) else 0
     if not pos and t=="voltar":
         pos=next((i for i,(k,*_) in enumerate(estado["opcoes"],1) if k=="voltar"),0)
+    if passo=="exclusao" and estado.get("definitiva"):
+        if t==f"excluir definitivamente {estado['ref']}":
+            return excluir(c,estado)
+        if pos==1:
+            return modulo(c,mod)
+        return "Confirmação inválida. Nada foi excluído. Use o comando com o ID exibido.",None
     if not pos and t=="confirmar exclusao" and passo=="exclusao":
         pos=1
     if passo=="exclusao" and pos==1 and not match and t!="confirmar exclusao":
