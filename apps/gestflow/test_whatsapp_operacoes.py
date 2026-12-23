@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_operacoes.py
-# Último recode: 2026-12-22T21:49:20-03:00
-# Motivo: Reproduzir centavos, composição de equipe, visualização em PDF e segurança da fila.
+# Último recode: 2026-12-22T22:20:13-03:00
+# Motivo: Testar composição guiada por cadastros, cálculos, segurança e regressões.
 import json
 import unittest
 from datetime import timedelta
@@ -713,3 +713,199 @@ class RegressaoWhatsAppReal221226(unittest.TestCase):
             f.conn.execute("UPDATE empresas SET modulos_ativos=? WHERE id=1",(json.dumps({"assistente_whatsapp":True,"clientes":False}),))
             f.conn.commit()
             self.assertFalse(a._wa_outbox_autorizado(job))
+
+
+class GeradorComposicaoGuiada(unittest.TestCase):
+    def preparar(self,f):
+        f.conn.execute("UPDATE funcionarios SET custo_dia='10,25',custo_hora='1,50',custo_mensal='225,50' WHERE empresa_id=1")
+        f.conn.execute("INSERT INTO funcionarios(empresa_id,nome,status,cargo,custo_dia,custo_hora,custo_mensal) VALUES(1,'TECNICO BETA','ativo','Eletricista','20,00','3,00','440,00')")
+        for eid,nome,status,custo in ((1,"CABO TESTE","ativo","2,50"),(1,"SEM CUSTO","ativo","0"),(1,"INATIVO TESTE","inativo","90"),(2,"MATERIAL PRIVADO","ativo","999")):
+            f.conn.execute("INSERT INTO produtos(empresa_id,nome,status,unidade,preco_custo,preco_venda) VALUES(?,?,?,'m',?,'500,00')",(eid,nome,status,custo))
+        f.conn.commit()
+        nav_menu(f,"gerador","criar")
+        choose(f,"cliente:1")
+        self.assertEqual(state(f)["passo"],"gerador_inicio")
+        f.send("serviço: inspeção; prazo 5 dias; validade 10 dias; pagamento pix; escopo: Inspeção de instalação elétrica")
+        f.send("COMPOSIÇÃO")
+        choose(f,"atividade")
+        choose(f,"incluir")
+        f.send("Inspeção elétrica")
+        choose(f,"voltar")
+        f.send("COMPOSIÇÃO")
+
+    def grupo(self,f,g):
+        f.send("COMPOSIÇÃO")
+        choose(f,g); choose(f,"at:0")
+
+    def adicionar(self,f,g,nome,quantidade,unidade=None):
+        self.grupo(f,g); choose(f,"incluir")
+        st=state(f)
+        chave=next(x[0] for x in st["opcoes"] if x[1]==nome)
+        choose(f,chave); f.send(quantidade)
+        if unidade: choose(f,unidade)
+        return f.draft()["d"]["atividades"][0][g]
+
+    def calcular(self,f):
+        ctx=w.Contexto(a,f.conn,TEL,f.key); w.session.update(ctx.sess)
+        return w.gerador.calcular(ctx,ctx.info["d"])
+
+    def test_equipe_catalogo_dois_por_tres_sem_ia(self):
+        with ModFixture() as f:
+            self.preparar(f)
+            itens=self.adicionar(f,"mao","TECNICO ALFA","2 3","dia")
+            self.assertEqual(itens[0]["pessoas"],2)
+            self.assertEqual(itens[0]["tempo"],3)
+            self.assertEqual(itens[0]["custo_unitario"],10.25)
+            self.assertEqual(f.draft()["d"]["atividades"][0]["quantidade"],1)
+            self.assertEqual(self.calcular(f)[2]["custo_total"],61.50)
+            self.assertEqual(f.count(),0)
+
+    def test_materiais_editar_excluir_e_preservar_cadastros(self):
+        with ModFixture() as f:
+            self.preparar(f)
+            antes=[tuple(x) for x in f.conn.execute("SELECT * FROM produtos ORDER BY id")]
+            self.adicionar(f,"mao","TECNICO ALFA","2 3","dia")
+            itens=self.adicionar(f,"material","CABO TESTE","10")
+            self.assertEqual(itens[0]["valor_unitario"],2.5)
+            self.assertEqual(self.calcular(f)[2]["custo_total"],86.5)
+            choose(f,"item:0"); choose(f,"editar"); f.send("12")
+            self.assertEqual(self.calcular(f)[2]["custo_total"],91.5)
+            choose(f,"item:0"); choose(f,"excluir"); choose(f,"confirmar")
+            self.assertEqual(self.calcular(f)[2]["custo_total"],61.5)
+            self.assertEqual(antes,[tuple(x) for x in f.conn.execute("SELECT * FROM produtos ORDER BY id")])
+            self.assertEqual(f.count(),0)
+
+    def test_catalogo_isolado_duplicado_e_sem_custo(self):
+        with ModFixture() as f:
+            self.preparar(f)
+            self.grupo(f,"material")
+            msg=choose(f,"incluir")
+            self.assertNotIn("MATERIAL PRIVADO",msg)
+            self.assertNotIn("INATIVO TESTE",msg)
+            st=state(f); k=next(x[0] for x in st["opcoes"] if x[1]=="SEM CUSTO")
+            choose(f,k); msg=f.send("2")
+            self.assertIn("sem custo",msg.lower())
+            self.assertEqual(f.draft()["d"]["atividades"][0]["material"],[])
+            self.adicionar(f,"material","CABO TESTE","2")
+            msg=self.adicionar(f,"material","CABO TESTE","3")
+            self.assertEqual(len(msg),1)
+            self.assertEqual(msg[0]["quantidade"],2)
+
+    def test_custo_semana_mes_hora_do_cadastro(self):
+        for unidade,custo in (("semana",51.25),("mes",225.50),("hora",1.50)):
+            with self.subTest(unidade=unidade),ModFixture() as f:
+                self.preparar(f)
+                self.adicionar(f,"mao","TECNICO ALFA","1 1",unidade)
+                self.assertEqual(self.calcular(f)[2]["custo_total"],custo)
+
+    def test_menu_expirado_e_permissao_de_catalogo(self):
+        with ModFixture() as f:
+            self.preparar(f)
+            self.grupo(f,"material"); choose(f,"incluir")
+            st=state(f); old="gf-op:"+st["nonce"]+":1"
+            f.send("COMPOSIÇÃO")
+            msg=f.send_type(old,"interactive")
+            self.assertIn("expirada",msg.lower())
+            self.assertEqual(f.draft()["d"]["atividades"][0]["material"],[])
+            self.grupo(f,"material"); choose(f,"incluir")
+            st=state(f); old="gf-op:"+st["nonce"]+":1"
+            from unittest.mock import patch
+            real=w.Contexto.pode
+            with patch.object(w.Contexto,"pode",lambda c,m,acao="visualizar": False if m=="produtos" else real(c,m,acao)):
+                msg=f.send_type(old,"interactive")
+                self.assertIn("indisponível",msg.lower())
+            self.assertEqual(f.draft()["d"]["atividades"][0]["material"],[])
+
+    def test_atualizacao_custo_exige_nova_previa_e_cadastro_inativo(self):
+        with ModFixture() as f:
+            self.preparar(f)
+            self.adicionar(f,"mao","TECNICO ALFA","2 3","dia")
+            f.send("COMPOSIÇÃO"); choose(f,"previa")
+            self.assertTrue(f.draft()["assinatura"])
+            f.conn.execute("UPDATE funcionarios SET custo_dia='20,00' WHERE empresa_id=1 AND nome='TECNICO ALFA'")
+            f.conn.commit()
+            msg=f.send("GERAR ORÇAMENTO")
+            self.assertIn("prévia mudou",msg.lower())
+            self.assertEqual(f.count(),0)
+            self.assertEqual(self.calcular(f)[2]["custo_total"],120)
+            f.conn.execute("UPDATE funcionarios SET status='inativo' WHERE empresa_id=1 AND nome='TECNICO ALFA'")
+            f.conn.commit()
+            f.send("GERAR ORÇAMENTO")
+            self.assertEqual(f.count(),0)
+            self.assertFalse(f.draft()["assinatura"])
+
+    def test_atividade_quantidade_edicao_desfazer_e_cancelar(self):
+        with ModFixture() as f:
+            self.preparar(f)
+            self.adicionar(f,"mao","TECNICO ALFA","2 3","dia")
+            self.grupo(f,"atividade")
+            choose(f,"qtd"); f.send("2")
+            self.assertEqual(self.calcular(f)[2]["custo_total"],123)
+            f.send("CONTINUAR"); f.send("VOLTAR")
+            self.assertEqual(self.calcular(f)[2]["custo_total"],61.5)
+            f.send("COMPOSIÇÃO"); f.send("MENU"); f.send("CONTINUAR")
+            self.assertEqual(self.calcular(f)[2]["custo_total"],61.5)
+            f.send("CANCELAR")
+            self.assertEqual(f.count(),0)
+            self.assertFalse(f.draft())
+
+    def test_gerar_uma_vez_depois_previa(self):
+        with ModFixture() as f:
+            self.preparar(f)
+            self.adicionar(f,"mao","TECNICO ALFA","2 3","dia")
+            f.send("COMPOSIÇÃO"); choose(f,"previa")
+            self.assertTrue(f.draft()["assinatura"])
+            resposta=f.send("GERAR ORÇAMENTO")
+            self.assertEqual(f.count(),1,resposta)
+            f.send("GERAR ORÇAMENTO")
+            self.assertEqual(f.count(),1)
+
+    def test_erro_real_duracao_nao_multiplica_atividade(self):
+        from assistente_gerador import equipe_explicita
+        texto="Serviço fictício de inspeção visual de luminária. Sem materiais. Equipe 2 técnicos por 3 dias, custo por dia R$ 10,25. Não há outros custos."
+        d=dict(atividades=[dict(nome="Inspeção",quantidade=3,mao=[dict(funcao="Técnico",pessoas=2,tempo=3)],custo=[dict(descricao="Diária",valor=30.75)])])
+        novo=equipe_explicita(texto,d,extracao=True)
+        at=novo["atividades"][0]
+        self.assertEqual(at["quantidade"],1)
+        self.assertEqual(at["custo"],[])
+        self.assertEqual(at["mao"][0]["pessoas"]*at["mao"][0]["tempo"]*at["mao"][0]["custo_unitario"],61.5)
+
+    def test_menu_transportado_autorizado_e_busca_por_cargo(self):
+        with ModFixture() as f:
+            self.preparar(f)
+            payload=w.processar(a,TEL,f.key,("COMPOSIÇÃO","text","100","000"))
+            self.assertTrue(payload.startswith(op.PREFIXO),payload)
+            p=json.loads(payload[len(op.PREFIXO):])
+            self.assertTrue(a._wa_outbox_autorizado(dict(kind="interactive",payload=json.dumps(p),
+                 identity=json.dumps(f.key),origin=TEL,recipient=TEL)))
+            self.grupo(f,"mao")
+            choose(f,"incluir"); choose(f,"buscar")
+            msg=f.send("Eletricista")
+            self.assertIn("TECNICO ALFA",msg)
+            self.assertIn("TECNICO BETA",msg)
+            self.assertNotIn("TECNICO PRIVADO",msg)
+            antigo=f.draft()
+            f.send("Bom dia")
+            self.assertEqual(f.draft(),antigo)
+
+    def test_remover_atividade_e_manter_outras(self):
+        with ModFixture() as f:
+            self.preparar(f)
+            self.adicionar(f,"mao","TECNICO ALFA","2 3","dia")
+            f.send("COMPOSIÇÃO"); choose(f,"atividade"); choose(f,"incluir")
+            f.send("Teste independente")
+            choose(f,"voltar")
+            choose(f,"at:1"); choose(f,"excluir"); choose(f,"confirmar")
+            self.assertEqual(len(f.draft()["d"]["atividades"]),1)
+            self.assertEqual(self.calcular(f)[2]["custo_total"],61.5)
+
+    def test_ia_nao_pode_atribuir_id_cadastro(self):
+        from unittest.mock import patch
+        from test_whatsapp_modulos_regression import AuditoriaReal59
+        with ModFixture() as f:
+            nav(f,"gerador","criar"); choose(f,"cliente:1")
+            d=dict(tipo_servico="Inspeção",cliente="CLIENTE ALFA",escopo="Inspeção visual.",atividades=[
+                dict(nome="Inspeção",quantidade=1,mao=[dict(funcao="Técnico",pessoas=1,tempo=1,unidade="dia",custo_unitario=30,cadastro_id=2)],material=[],custo=[],adicional=[])])
+            with patch.object(a.config,"OPENAI_API_KEY","ficticio",create=True), patch.object(w.urllib.request,"urlopen",return_value=AuditoriaReal59().mock_ai(d)):
+                resp=f.send("Inspeção visual de painel, equipe um técnico por um dia, custo R$ 30.")
+            self.assertNotIn("cadastro_id",f.draft()["d"]["atividades"][0]["mao"][0],resp)

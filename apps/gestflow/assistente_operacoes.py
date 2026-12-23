@@ -1,11 +1,12 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_operacoes.py
-# Último recode: 2026-12-22T21:48:28-03:00
-# Motivo: Adicionar PDF à visualização com autorização e reconhecer início explícito de cadastro.
+# Último recode: 2026-12-22T22:20:13-03:00
+# Motivo: Integrar menus de composição do Gerador à navegação e validação de escolhas.
 """Navegação de operações separada dos rascunhos e das consultas naturais."""
 import hashlib
 import json
 import re
 import secrets
+import sys
 import unicodedata
 
 # All table/column identifiers originate here, never from a WhatsApp message.
@@ -91,6 +92,9 @@ def autorizar_envio(c,payload):
     if not mod:
         return c.pode("financeiro") if estado["passo"]=="financeiro" else True
     passo=estado["passo"]
+    if passo.startswith("gerador_"):
+        import assistente_gerador as g
+        return g.permitido_menu(c,estado) and estado.get("rascunho")==estado_rascunho(c)
     if passo=="atalhos":
         return estado.get("rascunho")==estado_rascunho(c) and permitido(c,mod,"criar")
     acao=estado.get("acao") or ("editar" if passo in ("edicao","valor_edicao") else "excluir" if passo=="exclusao" else "criar" if passo in ("cliente","busca_cliente") else "visualizar")
@@ -314,8 +318,9 @@ def criar_cliente_selecionado(c,mod,oid):
         return c.revisar("os",{"cliente":row["nome"]},[])
     c.acesso("gerador")
     c.salvar({"m":"gerador","d":{"cliente":row["nome"]}})
-    return ("Cliente: "+row["nome"]+"\nInforme o serviço, a equipe (pessoas, duração e custo por pessoa), os materiais e outros custos."
-            "\nEx.: Serviço: instalação; equipe 2 técnicos por 1 dia, custo por dia R$ 100,00. Sem materiais."),None
+    import assistente_gerador as g
+    return g.menu_composicao(contexto_atual(c),sys.modules[__name__],
+                            "Informe o serviço e os dados comerciais por texto, ou selecione os itens da composição.")
 
 
 def editar(c,mod,r):
@@ -563,6 +568,12 @@ def tratar(c,texto,tipo):
     """Return None to preserve the original router. No operation on stale interactive IDs."""
     t=norm(texto).strip("!?. ")
     estado=carregar(c)
+    if c.info.get("m")=="gerador" and tipo=="text" and t in ("composicao","menu composicao"):
+        import assistente_gerador as g
+        return g.menu_composicao(c,sys.modules[__name__])
+    if estado and estado["passo"].startswith("gerador_"):
+        import assistente_gerador as g
+        return g.tratar_composicao(c,sys.modules[__name__],estado,texto,tipo)
     if tipo!="text":
         return ("Use texto ou as opções do menu.",None) if estado else None
     novo=re.fullmatch(r"(?:criar|crie) (?:um |uma )?(cliente|fornecedor|funcionario|produto|servico)",t)

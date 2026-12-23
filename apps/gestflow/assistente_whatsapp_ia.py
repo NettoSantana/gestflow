@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-22T21:48:28-03:00
-# Motivo: Conferir a equipe explicitamente indicada após a extração e orientar o preenchimento sem duplicar custos.
+# Último recode: 2026-12-22T22:20:13-03:00
+# Motivo: Orientar composição guiada do Gerador sem exigir custos digitados dos cadastros.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -154,8 +154,16 @@ Números sem separador de milhar. Responda em português brasileiro. Hoje é """
                     dados["escopo"] = identificacao + "\n\n" + dados["escopo"]
             elif not a._wa_orcamento_compromissos_verificados(str(dados["escopo"]), original + "\n" + fonte):
                 raise ValueError("atividade não confirmada no escopo")
-        if mod is gerador and not antes.get("atividades"):
-            dados = gerador.equipe_explicita(texto,dados,extracao=True) or dados
+        if mod is gerador:
+            # Só o menu autenticado pode atribuir IDs de cadastros à composição.
+            for at in dados.get("atividades") or []:
+                if isinstance(at,dict):
+                    for grupo in ("mao","material"):
+                        for item in at.get(grupo) or []:
+                            if isinstance(item,dict):
+                                item.pop("cadastro_id",None)
+            if not antes.get("atividades"):
+                dados = gerador.equipe_explicita(texto,dados,extracao=True) or dados
         return {k: dados.get(k, antes.get(k, "")) for k in mod.MODELO}
     return dados["texto"]
 
@@ -980,8 +988,9 @@ class Contexto:
                 f"{i} — {nome}" for i, nome in enumerate(opcoes, 1)
             ) + "\nDigite o número ou o nome completo."
         if m == "gerador":
+            msg += "\nEnvie COMPOSIÇÃO para selecionar funcionários e materiais cadastrados, editar ou excluir itens."
             if not ok and d.get("atividades"):
-                msg += "\nEquipe: informe função, pessoas, duração e custo por pessoa. Ex.: Técnico: 1 pessoa, 1 dia, custo por pessoa R$ 100,00."
+                msg += "\nCustos manuais: informe função, pessoas, duração e custo por pessoa."
             raiz = os.getenv("GESTFLOW_BASE_URL") or getattr(self.a.config, "GESTFLOW_BASE_URL", "")
             if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "dev":
                 raiz = (
