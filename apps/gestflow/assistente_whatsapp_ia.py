@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/assistente_whatsapp_ia.py
-# Último recode: 2026-12-23T07:22:40-03:00
-# Motivo: Integrar ditado aos menus e preservar confirmações, consultas e intenção de criação.
+# Último recode: 2026-12-23T07:40:00-03:00
+# Motivo: Resolver pedidos diretos, separar condições do escopo e alternar rascunhos com segurança.
 
 import base64, contextvars, hashlib, json, os, re, unicodedata, urllib.request
 from flask import session
@@ -1487,6 +1487,208 @@ class Contexto:
             return t+"r"
         return nome
 
+    def pedido_registro(self, texto,tipo):
+        """Seleciona só referências únicas e reutiliza as permissões e prévias do menu."""
+        t=norm(texto).strip(" .!")
+        if "?" in t or re.search(r"\b(?:nao|se|talvez|sem permissao|outra empresa|outro usuario)\b",t):
+            return None
+        p=re.fullmatch(r"(?:(?:eu )?(?:quero|queria|gostaria de|preciso) )?"
+            r"(editar|edite|alterar|altere|mudar|visualizar|mostrar|mostre|ver|pdf|excluir|exclua|apagar|criar)"
+            r" (?:o |a |da |do |um |uma )?(proposta|orcamento|ordem de servico|os|conta a pagar|conta a receber|"
+            r"cliente|fornecedor|produto|funcionario|servico|gerador de orcamentos)(?: (.*))?",t)
+        if not p:
+            return None
+        alias={"proposta":"orcamento","ordem de servico":"os","conta a pagar":"pagar",
+               "conta a receber":"receber","gerador de orcamentos":"gerador"}
+        mod=alias.get(p[2],p[2])
+        acao=p[1]
+        resto=p[3] or ""
+        if mod!="orcamento" and tipo!="audio":
+            return None
+        if acao=="criar":
+            if resto or mod=="orcamento":
+                return None
+            return operacoes.criar(self,mod)
+        editar=acao in ("editar","edite","alterar","altere","mudar")
+        excluir=acao in ("excluir","exclua","apagar")
+        if not editar and not excluir and acao!="pdf" and mod=="orcamento" and not resto:
+            return None
+        chave="editar" if editar else "excluir" if excluir else "visualizar"
+        if not resto and not editar:
+            return None
+        partes=re.split(r"(?:[,.;]\s*|\s+)(?=(?:o |a )?(?:valor|pagamento|prazo|validade|cidade|telefone|local|descricao|preco de venda|observacoes)\b)",resto,maxsplit=1)
+        ref=re.sub(r"^(?:numero |id )?#?", "", partes[0].strip(" .,"))
+        ajuste=re.sub(r"^[oa] ","",partes[1]) if len(partes)>1 else ""
+        if ajuste and not editar:
+            return None
+        if ref.endswith(" em pdf"):
+            if excluir or editar:
+                return None
+            ref=ref[:-7]
+            acao="pdf"
+        numero=numero_comercial(ref)
+        if mod=="orcamento" and not editar and not excluir and (ref==numero or "-" in ref) and not resto.startswith(("id ","#")) and p[2]=="orcamento" and not resto.endswith(" em pdf"):
+            return None
+        codigo=mod in ("os","orcamento","gerador") and not resto.startswith(("id ","#"))
+        prefixo="os" if mod=="os" else "orc"
+        completo=codigo and re.fullmatch(prefixo+r"-\d{4}-\d+",ref)
+        ultimo=not ref and editar and mod=="orcamento"
+        if not (ultimo or completo or re.fullmatch(r"\d{1,10}",numero)):
+            return None
+        if not editar and not excluir and mod=="orcamento" and acao!="pdf" and codigo:
+            return consulta_segura(self,"mostre o orcamento "+(ref if completo else numero),self.info.get("m","")),None
+        operacoes.exigir(self,mod)
+        operacoes.exigir(self,mod,chave)
+        if (editar or excluir) and operacoes.pendente(self):
+            return "Há um rascunho pendente. Envie CONTINUAR para retomá-lo.",None
+        self.travar()
+        if ultimo:
+            oid=(self.info.get("consulta") or {}).get("id") if self.info.get("m")=="orc_consulta" else None
+            anterior=self.estado[0][-1]
+            if not oid and anterior and anterior[0]=="criado" and self.a._wa_vinculo_agora()-anterior[2]<86400:
+                oid=json.loads(anterior[1]).get("orcamento_id")
+            if not oid:
+                return "Informe o número da proposta para editar.",None
+        elif codigo:
+            tab=operacoes.MODULOS[mod][1]
+            ids=[r[0] for r in self.conn.execute(f"SELECT id,numero FROM {tab} WHERE empresa_id=?",(self.eid,))
+                 if (norm(r[1] or "")==ref if completo else
+                     re.fullmatch(prefixo+r"-\d{4}-0*"+str(int(numero)),norm(r[1] or "")))]
+            if len(ids)!=1:
+                return "Número ausente ou ambíguo. Informe o código completo, incluindo o ano.",None
+            oid=ids[0]
+        else:
+            oid=int(numero)
+        rows=operacoes.dados(self,mod,oid)
+        if not rows:
+            return "Registro não localizado para esta empresa.",None
+        r=rows[0]
+        if acao=="pdf":
+            return operacoes.pdf_registro(self,mod,oid)
+        if not editar:
+            return operacoes.confirmar_exclusao(self,mod,r) if excluir else (operacoes.detalhe(mod,r),None)
+        if ajuste.startswith("valor ") and mod in ("orcamento","pagar","receber"):
+            valores=re.sub(r"^valor (?:global )?(?:de )?","",ajuste)
+            par=re.split(r"[,;.]?\s+(?:coloque|mude para|altere para|troque por|para|por)\s+",valores,maxsplit=1)
+            def moeda(v):
+                return modulos.moeda_validada(re.sub(r"\s+reais?$","",v.strip(" ,.")),positivo=True)
+            try:
+                if len(par)==2 and self.a._decimal_moeda(moeda(par[0]))!=self.a._decimal_moeda(r.get("valor_total") or r.get("valor")):
+                    return "O valor anterior não confere. Confira a proposta antes de editar. Nada foi alterado.",None
+                ajuste="valor: "+moeda(re.sub(r"^(?:para |por |coloque )","",par[-1]))
+            except ValueError:
+                return "Informe um único novo valor. Nada foi alterado.",None
+        msg=operacoes.editar(self,mod,r)
+        if not ajuste:
+            return msg
+        atual=operacoes.contexto_atual(self)
+        if atual.info.get("m") not in ("orc_edicao","mod_edicao") or atual.info.get("id")!=oid:
+            return msg
+        return operacoes.aplicar_edicao(atual,mod,ajuste)
+
+    def trocar_proposta(self, texto, tipo, api):
+        t=norm(texto).strip(" .!")
+        t=re.sub(r"^(?:eu )?queria ","quero ",t)
+        menu=operacoes.carregar(self) or {}
+        etapa=self.estado[1]["etapas"].get("orcamentos")
+        atual=self.estado[0][-1]
+        if self.info.get("m") not in (None,"","menu","orc_menu","orc_consulta") or self.info.get("fluxo_suspenso") or "financeiro" in self.estado[1]["etapas"]:
+            return None
+        retomar=t=="retomar salvo"
+        troca=menu.get("passo")=="troca_proposta"
+        if not (retomar or troca or etapa in ("cliente","escopo","escopo_revisao","valor","pagamento","prazo","validade","confirmacao")):
+            return None
+        if not self.estado[1]["permitidos"]["orcamentos"]:
+            return None
+        if not retomar and not troca:
+            if not (criacao_orcamento(t) and re.search(r"\b(?:para|pra|cliente)\b",t) and "?" not in texto and not modulos.cautela(t)):
+                return None
+            campos=self.campos_ditados(re.sub(r"^(?:eu )?queria ","quero ",texto,flags=re.I))
+            if campos is None and api and tipo=="audio":
+                campos=self.a._wa_audio_interpretar(texto,self.estado[1],api)
+                if campos.pop("modulo","")!="orcamentos":
+                    return "Não consegui identificar o novo orçamento. O anterior foi preservado.",None
+            if not campos or not campos.get("cliente"):
+                return "Já existe um rascunho. Envie CONTINUAR para retomá-lo.",None
+            campos["cliente"]=self.cliente_voz(campos["cliente"])
+            anterior=json.loads(atual[1]).get("cliente")
+            if not anterior:
+                return None
+            return operacoes.mostrar(self,f"Rascunho atual: {anterior}. Novo pedido: {campos['cliente'].upper()}.\nPara recuperar a proposta guardada, envie RETOMAR SALVO.",
+                [("continuar","Continuar atual",""),("guardar","Guardar e abrir",""),("descartar","Descartar e abrir","")],
+                passo="troca_proposta",mod="orcamento",acao="criar",campos=campos,snapshot=operacoes.assinatura(atual))
+        if not retomar:
+            clique=re.fullmatch(r"gf-op:([a-f0-9]{24}):([123])",t)
+            if clique and clique[1]!=menu["nonce"]:
+                return "Opção expirada. Nenhuma alteração.",None
+            opcao=clique[2] if clique and tipo=="interactive" else t
+            if opcao in ("cancelar","voltar"):
+                operacoes.limpar(self)
+                return "Troca cancelada. Rascunho atual preservado.",None
+            if opcao in ("1","continuar","continuar atual","um","menu"):
+                operacoes.limpar(self)
+                return self.executar("menu" if opcao=="menu" else "continuar","text","","")
+            if opcao not in ("2","3","guardar e abrir","descartar e abrir") or tipo=="audio":
+                return "Escolha pelo botão ou digite 1 para continuar, 2 para guardar e abrir ou 3 para descartar e abrir.",None
+            if opcao=="3" and not clique:
+                return "Para descartar, toque em Descartar e abrir ou digite DESCARTAR E ABRIR.",None
+            guardar=opcao in ("2","guardar e abrir")
+        self.travar()
+        if troca and (operacoes.carregar(self)!=menu or operacoes.assinatura(atual)!=menu["snapshot"]):
+            return "Rascunho atualizado. Envie CONTINUAR.",None
+        if etapa in ("aprovado","cliente_envio","escopo_ia"):
+            return "Conclua a operação em andamento.",None
+        if not atual and not retomar:
+            return "Nenhum rascunho disponível.",None
+        filtro=" WHERE telefone=? AND usuario_id=? AND empresa_id=? AND sessao_versao=? AND vinculado_em=?"
+        self.conn.execute("""CREATE TABLE IF NOT EXISTS wa_proposta_guardada(
+            telefone TEXT,usuario_id INTEGER,empresa_id INTEGER,sessao_versao INTEGER,vinculado_em INTEGER,
+            etapa TEXT,dados_json TEXT,ts INTEGER,PRIMARY KEY(telefone,usuario_id,empresa_id,sessao_versao,vinculado_em))""")
+        agora=self.a._wa_vinculo_agora()
+        self.conn.execute("DELETE FROM wa_proposta_guardada"+filtro+" AND ts<=?",(*self.key,agora-86400))
+        salva=self.conn.execute("SELECT etapa,dados_json FROM wa_proposta_guardada"+filtro,self.key).fetchone()
+        if retomar and not salva:
+            return "Nenhum rascunho guardado nas últimas 24 horas.",None
+        if not retomar and guardar and salva:
+            return "Já há uma proposta guardada. Use RETOMAR SALVO para alternar sem perder a atual.",None
+        if retomar:
+            self.conn.execute("DELETE FROM wa_proposta_guardada"+filtro,self.key)
+        if etapa and (retomar or guardar):
+            self.conn.execute("INSERT INTO wa_proposta_guardada VALUES(?,?,?,?,?,?,?,?)",(*self.key,atual[0],atual[1],agora))
+        operacoes.limpar(self)
+        self.salvar({})
+        self.conn.execute("DELETE FROM wa_orcamento_ultima_edicao WHERE telefone=? AND usuario_id=? AND empresa_id=?",self.key[:3])
+        if retomar:
+            self.conn.execute("DELETE FROM whatsapp_orcamento_rascunhos"+filtro,self.key)
+            self.conn.execute("INSERT INTO whatsapp_orcamento_rascunhos(telefone,usuario_id,empresa_id,sessao_versao,vinculado_em,etapa,dados_json,atualizado_em) VALUES(?,?,?,?,?,?,?,?)",(*self.key,*salva,agora))
+            return self.a._wa_orcamento_receber(self.conn,self.tel,"continuar","text"),None
+        self.conn.execute("DELETE FROM whatsapp_orcamento_rascunhos"+filtro,self.key)
+        return self.a._wa_orcamento_receber(self.conn,self.tel,"","audio",campos_audio=menu["campos"]),None
+
+    def escopo_ditado(self,texto,api):
+        if self.estado[1]["etapas"].get("orcamentos")!="escopo" or self.info.get("fluxo_suspenso"):
+            return None
+        if not re.match(r"^(?:servico de |escopo: )",norm(texto)) or not re.search(r"\b(?:dias?|faturado|validade|pagamento|prazo)\b",norm(texto)):
+            return None
+        if re.search(r"\b(?:nao|cancelar|confirmar|aprovar|enviar)\b",norm(texto)) or "?" in texto:
+            return "Separe o serviço das condições comerciais para confirmar o escopo. Nada foi alterado.",None
+        # Uma pausa seguida da correção do prazo de faturamento não cria um segundo prazo.
+        limpo=re.sub(r"(?<=[,;.])\s*(?:\d+|[a-zçãé]+) dias?[,;.] +(?=(?:\d+|[a-zçãé]+(?: e [a-zçãé]+)?) dias? faturado)", "",texto,flags=re.I)
+        limpo=re.sub(r"(?<=[,;.])\s*([^,;.]+?) dias? faturado(?: o pagamento)?\b",r" faturado \1 dias",limpo,flags=re.I)
+        limpo=re.sub(r"\bdias de servi[çc]o\b","dias de trabalho",limpo,flags=re.I)
+        campos=self.campos_ditados("Orçamento; "+limpo)
+        if not campos or not campos.get("escopo") or campos.get("cliente") or re.search(r"\b(?:dias?|faturado|validade|pagamento|prazo)\b",norm(campos["escopo"])):
+            return "Informe só a atividade técnica e depois as condições comerciais. O rascunho foi preservado.",None
+        self.travar()
+        operacoes.limpar(self)
+        msg=self.a._wa_orcamento_receber(self.conn,self.tel,"","audio",campos_audio=campos)
+        if msg.startswith("__WA_ORCAMENTO_IA__:"):
+            linha=self.conn.execute("SELECT dados_json FROM whatsapp_orcamento_rascunhos WHERE telefone=? AND usuario_id=? AND empresa_id=?",self.key[:3]).fetchone()
+            dados=json.loads(linha[0])
+            dados["escopo_gerar"]=True
+            self.conn.execute("UPDATE whatsapp_orcamento_rascunhos SET dados_json=? WHERE telefone=? AND usuario_id=? AND empresa_id=? AND sessao_versao=? AND vinculado_em=?",(json.dumps(dados,ensure_ascii=False),*self.key))
+        return msg,None
+
     def executar(self, texto, tipo, mid, phone):
         a = self.a
         self.estado = a._wa_audio_contexto(self.conn, self.tel)
@@ -1508,6 +1710,18 @@ class Contexto:
             if not api:
                 return "Áudio indisponível. Envie texto.", None
             texto = a._wa_audio_transcrever(mid, phone, api)
+        if self.estado[0] and tipo in ("text","audio","interactive"):
+            troca=self.trocar_proposta(texto,tipo,api)
+            if troca is not None:
+                return troca
+        if self.estado[0] and tipo in ("text","audio") and (operacoes.carregar(self) or {}).get("passo") not in ("exclusao","valor_edicao","busca","busca_cliente"):
+            pedido=self.pedido_registro(texto,tipo)
+            if pedido is not None:
+                return pedido
+        if tipo=="audio":
+            tecnico=self.escopo_ditado(texto,api)
+            if tecnico is not None:
+                return tecnico
             texto, resposta_voz = self.voz_operacional(texto, ctx, api)
             if resposta_voz is not None:
                 return resposta_voz

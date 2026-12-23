@@ -1,6 +1,6 @@
 # Caminho: GESTFLOW/apps/gestflow/test_whatsapp_operacoes.py
-# Último recode: 2026-12-23T07:22:40-03:00
-# Motivo: Cobrir ditado dos cinco casos reais, menus dos módulos e confirmação segura.
+# Último recode: 2026-12-23T07:43:00-03:00
+# Motivo: Testar troca, escopo, edição e operações por voz em base isolada.
 import json
 import unittest
 from datetime import timedelta
@@ -1026,4 +1026,87 @@ class VozOperacional(unittest.TestCase):
             self.voz(f,"Quero criar um orçamento para Aptar.")
             self.assertEqual(f.state()[0],"cliente")
             self.assertFalse(f.state()[1].get("cliente_id"))
+
+
+class VozSegunda(unittest.TestCase):
+    voz=VozOperacional.voz
+    empresas=VozOperacional.empresas
+    primeiro="Eu queria criar um orçamento, valor dez mil reais, cliente M B R F, prazo de entrega dez dias, faturado quarenta e cinco dias, validade da proposta dez dias."
+    segundo="Quero fazer um orçamento pra Apta, serviço de inspeção de SPDA, dez dias de trabalho, tempo de execução no caso, dez dias a validade da proposta, faturado quarenta e cinco dias."
+    editar="Eu quero editar a proposta cento e vinte e três. O valor de dez mil, coloque oito mil e trezentos reais."
+
+    def proposta(self,f):
+        oid,_=criar(f,"orcamento")
+        f.conn.execute("UPDATE orcamentos SET numero='ORC-2026-0123',valor_total='10.000,00' WHERE empresa_id=1 AND id=?",(oid,))
+        f.conn.commit()
+        return oid
+
+    def test_previa(self):
+        with ModFixture() as f:
+            oid=self.proposta(f)
+            antes=registro(f,"orcamento",oid)
+            self.assertIn("10.000,00 → 8.300,00",self.voz(f,self.editar))
+            self.voz(f,"Confirmar edição")
+            self.assertEqual(antes,registro(f,"orcamento",oid))
+            choose(f,"confirmar")
+            self.assertEqual(registro(f,"orcamento",oid)["valor_total"],"8.300,00")
+
+    def test_anterior(self):
+        with ModFixture() as f:
+            oid=self.proposta(f)
+            self.assertIn("não confere",self.voz(f,self.editar.replace("dez mil","doze mil")))
+            self.assertEqual(registro(f,"orcamento",oid)["valor_total"],"10.000,00")
+
+    def test_ultimo(self):
+        with ModFixture() as f:
+            self.proposta(f)
+            self.assertIn("0123",f.send("Editar proposta"))
+
+    def test_ano(self):
+        with ModFixture() as f:
+            self.proposta(f)
+            f.conn.execute("INSERT INTO orcamentos(empresa_id,numero,cliente,status,valor_total,data) VALUES(1,'ORC-2025-0123','ALFA','aberto','10,00','2025-12-22')")
+            f.conn.commit()
+            self.assertIn("ambíguo",self.voz(f,self.editar))
+
+    def test_fluxo_real(self):
+        with ModFixture() as f:
+            self.empresas(f)
+            self.voz(f,"Gostaria de ver todos os orçamentos da Apta")
+            self.voz(f,self.primeiro)
+            self.assertIn("Guardar e abrir",self.voz(f,self.segundo))
+            f.send("Continuar")
+            self.voz(f,"Serviço de instalação e análise de SPDA, 10 dias de serviço, 10 dias a validade da proposta, 40 dias, 45 dias faturado o pagamento.")
+            etapa,d=f.state()
+            self.assertEqual(etapa,"escopo_ia")
+            self.assertEqual(d["escopo_contexto"],"instalação e análise de SPDA")
+            self.assertTrue(d["escopo_gerar"])
+            self.assertEqual((d["cliente"],d["valor"],d["prazo"],d["validade"],d["pagamento"]),
+                             ("MBRF","10.000,00","10 dias","10 dias","faturado 45 dias"))
+
+    def test_alternar(self):
+        with ModFixture() as f:
+            self.empresas(f)
+            self.voz(f,self.primeiro)
+            antes=f.state()
+            self.voz(f,"Quero fazer um orçamento pra Apta")
+            self.voz(f,"Descartar e abrir")
+            self.assertEqual(antes,f.state())
+            choose(f,"guardar")
+            self.assertEqual(f.state()[1]["cliente"],"APTAR BAHIA")
+            f.send("RETOMAR SALVO")
+            self.assertEqual(f.state(),antes)
+            f.send("RETOMAR SALVO")
+            self.assertEqual(f.state()[1]["cliente"],"APTAR BAHIA")
+
+    def test_modulos(self):
+        nomes={"os":"ordem de serviço","pagar":"conta a pagar","receber":"conta a receber","gerador":"gerador de orçamentos"}
+        for mod in op.MODULOS:
+            with self.subTest(mod=mod),ModFixture() as f:
+                oid,_=criar(f,mod)
+                antes=registro(f,mod,oid)
+                alvo=nomes.get(mod,mod)+" ID "+str(oid)
+                self.assertIn("__WA_",self.voz(f,"PDF do "+alvo))
+                self.assertIn("exclu",self.voz(f,"Excluir "+alvo).lower())
+                self.assertEqual(antes,registro(f,mod,oid))
 
